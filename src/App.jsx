@@ -1,35 +1,68 @@
 import React from 'react';
-import Header from './components/Header';
-import Hero from './components/Hero';
-import Ticker from './components/Ticker';
-import Benefits from './components/Benefits';
-import MidCTA from './components/MidCTA';
-import About from './components/About';
-import Testimonials from './components/Testimonials';
-import Pricing from './components/Pricing';
-import FAQ from './components/FAQ';
-import FinalCTA from './components/FinalCTA';
-import Footer from './components/Footer';
-import MobileCTA from './components/MobileCTA';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { AuthProvider } from './context/AuthContext';
+import { ProtectedRoute } from './components/ProtectedRoute';
+
+import LandingPage from './pages/LandingPage';
+import CheckoutPaymentSimPage from './pages/CheckoutPaymentSimPage';
+import CheckoutSuccessPage from './pages/CheckoutSuccessPage';
+import AnamnesisPage from './pages/AnamnesisPage';
+import FirstAccessPage from './pages/FirstAccessPage';
+import LoginPage from './pages/LoginPage';
+import AdminLoginPage from './pages/AdminLoginPage';
+import StudentPortal from './pages/StudentPortal';
+import AdminDashboard from './pages/AdminDashboard';
 
 function App() {
   return (
-    <div className="min-h-screen bg-[#FCFBFA] text-[#0E1720] font-sans selection:bg-cta/30 selection:text-primary overflow-x-hidden">
-      <Header />
-      <main>
-        <Hero />
-        <Ticker />
-        <Benefits />
-        <MidCTA />
-        <About />
-        <Testimonials />
-        <Pricing />
-        <FAQ />
-        <FinalCTA />
-      </main>
-      <Footer />
-      <MobileCTA />
-    </div>
+    <AuthProvider>
+      <BrowserRouter>
+        <Routes>
+          {/* Public Sales Page */}
+          <Route path="/" element={<LandingPage />} />
+
+          {/* Checkout & Payment Flow */}
+          <Route path="/checkout/pagar" element={<CheckoutPaymentSimPage />} />
+          <Route path="/checkout/sucesso" element={<CheckoutSuccessPage />} />
+
+          {/* Digital Anamnese Form (Official Rodrigo Freitas Questionnaire) */}
+          <Route path="/anamnese/:token" element={<AnamnesisPage />} />
+
+          {/* Student First Access / Password Definition */}
+          <Route path="/primeiro-acesso" element={<FirstAccessPage />} />
+
+          {/* Public Student-Only Login */}
+          <Route path="/login" element={<LoginPage />} />
+
+          {/* Private Manager/Admin Login Route */}
+          <Route path="/gestor-login" element={<AdminLoginPage />} />
+          <Route path="/admin/login" element={<AdminLoginPage />} />
+
+          {/* Exclusive Student Portal (Protected) */}
+          <Route
+            path="/aluno/*"
+            element={
+              <ProtectedRoute allowedRoles={['aluno']}>
+                <StudentPortal />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Manager / Admin Dashboard (Protected - Gestor Only) */}
+          <Route
+            path="/admin/*"
+            element={
+              <ProtectedRoute allowedRoles={['gestor']}>
+                <AdminDashboard />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Fallback */}
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
   );
 }
 

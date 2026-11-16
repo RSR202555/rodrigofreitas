@@ -1,7 +1,9 @@
-import React from 'react';
-import { CTA_URL } from '../constants';
+import React, { useState } from 'react';
+import CheckoutModal from './CheckoutModal';
 
 const Pricing = () => {
+  const [selectedPlanForCheckout, setSelectedPlanForCheckout] = useState(null);
+
   const plans = [
     {
       id: "mensal",
@@ -119,20 +121,27 @@ const Pricing = () => {
                 ))}
               </ul>
 
-              <a
-                href={CTA_URL}
-                className={`w-full text-center font-bold py-5 px-8 rounded-full transition-all duration-500 ${
+              <button
+                type="button"
+                onClick={() => setSelectedPlanForCheckout(plan)}
+                className={`w-full text-center font-bold py-5 px-8 rounded-full transition-all duration-500 cursor-pointer ${
                   plan.highlighted
                     ? 'bg-cta hover:bg-cta-hover text-white shadow-[0_10px_30px_rgba(14,110,96,0.3)] hover:shadow-[0_15px_40px_rgba(14,110,96,0.5)] hover:-translate-y-1'
                     : 'bg-white hover:bg-primary text-primary hover:text-white border border-gray-200 shadow-sm'
                 }`}
               >
                 Selecionar Plano
-              </a>
+              </button>
             </div>
           ))}
         </div>
       </div>
+
+      <CheckoutModal
+        isOpen={!!selectedPlanForCheckout}
+        onClose={() => setSelectedPlanForCheckout(null)}
+        selectedPlan={selectedPlanForCheckout}
+      />
     </section>
   );
 };

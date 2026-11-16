@@ -1,9 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { Menu, X } from 'lucide-react';
+import { Menu, X, User } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 
 const Header = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const { user, isAuthenticated } = useAuth();
 
   useEffect(() => {
     const handleScroll = () => {
@@ -19,6 +22,8 @@ const Header = () => {
     { name: 'Investimento', href: '#planos' },
     { name: 'FAQ', href: '#faq' },
   ];
+
+  const portalUrl = user?.role === 'gestor' ? '/admin' : '/aluno';
 
   return (
     <header 
@@ -49,7 +54,15 @@ const Header = () => {
             ))}
           </nav>
 
-          <div className="hidden lg:flex items-center">
+          <div className="hidden lg:flex items-center space-x-3">
+            <Link
+              to={isAuthenticated ? portalUrl : '/login'}
+              className="px-5 py-2.5 rounded-full border border-primary/20 hover:border-primary text-primary font-bold text-xs uppercase tracking-wider transition-all flex items-center gap-1.5 hover:bg-white/50"
+            >
+              <User className="w-3.5 h-3.5" />
+              <span>{isAuthenticated ? 'Meu Painel' : 'Área do Aluno'}</span>
+            </Link>
+
             <a
               href="#planos"
               className="bg-primary hover:bg-dark text-white font-bold py-3 px-8 rounded-full transition-all duration-300 shadow-[0_8px_20px_rgba(25,52,74,0.15)] hover:shadow-[0_12px_25px_rgba(25,52,74,0.25)] hover:-translate-y-0.5 text-xs uppercase tracking-wider"
@@ -58,7 +71,13 @@ const Header = () => {
             </a>
           </div>
 
-          <div className="lg:hidden flex items-center">
+          <div className="lg:hidden flex items-center gap-2">
+            <Link
+              to={isAuthenticated ? portalUrl : '/login'}
+              className="px-3 py-1.5 rounded-full bg-white/80 border border-gray-200 text-xs font-bold text-primary"
+            >
+              {isAuthenticated ? 'Painel' : 'Entrar'}
+            </Link>
             <button
               onClick={() => setIsOpen(!isOpen)}
               className="text-primary p-2 focus:outline-none bg-white/50 rounded-lg"
@@ -72,7 +91,7 @@ const Header = () => {
       {/* Mobile Menu */}
       <div 
         className={`lg:hidden absolute w-full glass-panel border-b border-white/50 transition-all duration-500 overflow-hidden ${
-          isOpen ? 'max-h-[400px] opacity-100' : 'max-h-0 opacity-0'
+          isOpen ? 'max-h-[450px] opacity-100' : 'max-h-0 opacity-0'
         }`}
       >
         <div className="px-6 pt-4 pb-8 flex flex-col items-center justify-center space-y-6">
@@ -86,10 +105,17 @@ const Header = () => {
               {item.name}
             </a>
           ))}
+          <Link
+            to={isAuthenticated ? portalUrl : '/login'}
+            onClick={() => setIsOpen(false)}
+            className="w-full text-center border-2 border-primary text-primary font-bold py-3.5 px-6 rounded-full"
+          >
+            {isAuthenticated ? 'Acessar Meu Painel' : 'Entrar na Área do Aluno'}
+          </Link>
           <a
             href="#planos"
             onClick={() => setIsOpen(false)}
-            className="w-full text-center mt-4 bg-cta text-white font-bold py-4 px-6 rounded-full"
+            className="w-full text-center bg-cta text-white font-bold py-4 px-6 rounded-full"
           >
             Agendar avaliação
           </a>
