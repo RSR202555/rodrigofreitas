@@ -19,6 +19,7 @@ const Header = () => {
   const menuItems = [
     { name: 'Metodologia', href: '#como-funciona' },
     { name: 'O Profissional', href: '#sobre' },
+    { name: 'Feedbacks', href: '#feedbacks' },
     { name: 'Investimento', href: '#planos' },
     { name: 'FAQ', href: '#faq' },
   ];
