@@ -90,6 +90,29 @@ const Testimonials = () => {
       ],
       avatarColor: 'bg-primary',
     },
+    {
+      id: 'marineuza',
+      name: 'Marinêuza',
+      age: '56 anos',
+      category: 'mobilidade',
+      categoryLabel: 'Alívio de Dores & Mobilidade',
+      headline: 'Redução significativa das dores, melhora da mobilidade, consciência corporal, funcionalidade e ganho de massa muscular.',
+      fullQuote: 'Quando busquei um profissional que pudesse me auxiliar no alívio das dores e na melhora da minha qualidade de vida, não imaginava que essa experiência me proporcionaria tantos outros benefícios.\n\nO trabalho desenvolvido por Rodrigo foi fundamental não apenas para a redução significativa das dores, mas também para a melhora da mobilidade, da consciência corporal, da funcionalidade e do ganho de massa muscular.\n\nFoi um processo de evolução que me permitiu compreender ainda mais a importância de um acompanhamento profissional especializado, pautado no conhecimento técnico, na individualização das condutas e no respeito às necessidades e aos limites de cada pessoa.\n\nMinha gratidão ao Rodrigo pela competência, dedicação, profissionalismo e cuidado com...',
+      images: [
+        {
+          url: '/FEEDBACKS/MARIN%C3%8AUZA%2056%20ANOS%20.jpeg',
+          title: 'WhatsApp • Marinêuza (56 anos)',
+          caption: 'Depoimento real sobre redução das dores, mobilidade, funcionalidade e ganho de massa muscular',
+          isBubbleOnly: false,
+        }
+      ],
+      highlights: [
+        'Redução significativa das dores',
+        'Melhora da mobilidade e funcionalidade',
+        'Ganho de massa muscular e consciência corporal',
+      ],
+      avatarColor: 'bg-cyan-700',
+    },
   ];
 
   const filteredFeedbacks = activeCategory === 'todos' 
@@ -210,12 +233,26 @@ const Testimonials = () => {
           >
             André (53 anos • Epicondilite)
           </button>
+          <button
+            onClick={() => setActiveCategory('mobilidade')}
+            className={`px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
+              activeCategory === 'mobilidade'
+                ? 'bg-primary text-white shadow-md'
+                : 'bg-white text-secondary hover:bg-gray-100 border border-gray-200'
+            }`}
+          >
+            Marinêuza (56 anos • Mobilidade & Dores)
+          </button>
         </div>
 
-        {/* Showcase: Responsive Grid on Desktop (3 columns) & Swipe Carousel on Mobile */}
+        {/* Showcase: Responsive Grid on Desktop & Swipe Carousel on Mobile */}
         <div 
           ref={scrollRef}
-          className="max-lg:flex max-lg:overflow-x-auto max-lg:gap-6 max-lg:pb-10 max-lg:snap-x max-lg:snap-mandatory max-lg:scrollbar-hide max-lg:-mx-4 max-lg:px-4 lg:grid lg:grid-cols-3 lg:gap-6 xl:gap-8 items-stretch"
+          className={`max-lg:flex max-lg:overflow-x-auto max-lg:gap-6 max-lg:pb-10 max-lg:snap-x max-lg:snap-mandatory max-lg:scrollbar-hide max-lg:-mx-4 max-lg:px-4 lg:grid lg:gap-8 lg:mx-auto items-stretch ${
+            filteredFeedbacks.length === 1
+              ? 'lg:grid-cols-1 lg:max-w-md'
+              : 'lg:grid-cols-2 lg:max-w-5xl'
+          }`}
         >
           {filteredFeedbacks.map((item) => {
             const currentImgIndex = item.id === 'andre' ? andreCardImageIndex : 0;
@@ -375,7 +412,7 @@ const Testimonials = () => {
                 Você não precisa conviver com a dor.
               </h3>
               <p className="text-gray-300 text-sm mt-2 leading-relaxed">
-                Assim como a Cristina, a Kelly e o André, você pode recuperar sua mobilidade, 
+                Assim como a Cristina, a Kelly, o André e a Marinêuza, você pode recuperar sua mobilidade, 
                 força articular e qualidade de vida com o acompanhamento próximo de Rodrigo Freitas.
               </p>
             </div>

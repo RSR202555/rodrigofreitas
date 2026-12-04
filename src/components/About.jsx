@@ -11,7 +11,7 @@ const About = () => {
             <div className="absolute -inset-10 bg-primary/10 rounded-full blur-3xl -z-10"></div>
             
             <div className="relative aspect-[3/4] rounded-[2.5rem] overflow-hidden z-10 border border-white shadow-[0_20px_60px_rgba(14,23,32,0.15)] bg-white">
-              <img src="https://images.unsplash.com/photo-1571019614242-c5c5dee9f50b?ixlib=rb-4.0.3&auto=format&fit=crop&w=800&q=80" alt="Rodrigo Freitas" className="w-full h-full object-cover" />
+              <img src="/RODRIGOFREITAS.jpeg" alt="Rodrigo Freitas" className="w-full h-full object-cover object-top" />
             </div>
 
             <div className="absolute -bottom-8 -left-8 glass-card p-6 flex items-center gap-5 z-20 animate-[slide-up_0.5s_ease-out_0.5s_both]">

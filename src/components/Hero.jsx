@@ -26,8 +26,8 @@ const Hero = () => {
           </div>
           
           <h1 className="text-5xl sm:text-6xl lg:text-[5.25rem] font-heading font-black text-dark leading-[0.95] mb-6 animate-[slide-up_1s_ease-out]">
-            Movimento.<br />
-            Sem<span className="text-gradient-cta"> Limitações.</span>
+            Movimento<br />
+            Sem<span className="text-gradient-cta"> Dor</span>
           </h1>
           
           <p className="text-secondary text-lg sm:text-xl md:text-2xl max-w-xl mb-10 font-sans font-normal leading-relaxed animate-[slide-up_1.2s_ease-out]">
