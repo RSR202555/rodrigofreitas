@@ -31,7 +31,7 @@ const Hero = () => {
           </h1>
           
           <p className="text-secondary text-lg sm:text-xl md:text-2xl max-w-xl mb-10 font-sans font-normal leading-relaxed animate-[slide-up_1.2s_ease-out]">
-            Recupere sua força, confiança e qualidade de vida através de um treinamento inteligente e 100% individualizado.
+            Se falamos de Dor precisamos dizer que as pessoas desejam melhorar com o exercício. Aliviar as dores, ganhar força confiança nos movimentos, ter autonomia e viver sem dor.
           </p>
 
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-6 animate-[slide-up_1.4s_ease-out] w-full">
@@ -49,7 +49,6 @@ const Hero = () => {
             <div className="flex items-center gap-4 text-left">
                <div className="flex -space-x-3">
                   <img src="https://i.pravatar.cc/100?img=1" alt="Aluno" className="w-11 h-11 rounded-full border-2 border-white shadow-sm object-cover" />
-                  <img src="https://i.pravatar.cc/100?img=2" alt="Aluna" className="w-11 h-11 rounded-full border-2 border-white shadow-sm object-cover" />
                   <div className="w-11 h-11 rounded-full border-2 border-white shadow-sm bg-primary flex items-center justify-center text-xs font-bold text-white">+</div>
                </div>
                <div>

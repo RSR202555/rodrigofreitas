@@ -4,9 +4,9 @@ import VideoPlaceholder from './VideoPlaceholder';
 
 const Benefits = () => {
   const steps = [
-    { num: '01', title: 'Avaliação Individual', desc: 'Análise do seu histórico, rotina e limitações atuais' },
-    { num: '02', title: 'Planejamento Sob Medida', desc: 'Exercícios selecionados para a realidade do seu corpo' },
-    { num: '03', title: 'Evolução Progressiva', desc: 'Ganho de força, confiança e alívio com segurança' },
+    { num: '01', title: 'Avaliação Individual', desc: 'Análise do histórico da sua dor e do que está te limitando na sua rotina' },
+    { num: '02', title: 'Planejamento Direcionado', desc: 'Exercícios de acordo com a realidade da sua dor e do que te limita' },
+    { num: '03', title: 'Evolução Progressiva', desc: 'Ganho de força com segurança, melhora da mobilidade e alívio das dores' },
   ];
 
   return (
@@ -18,11 +18,12 @@ const Benefits = () => {
           <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-cta/10 text-cta font-bold tracking-widest text-xs uppercase mb-6">
             A Metodologia
           </div>
-          <h2 className="text-4xl md:text-5xl lg:text-6xl font-heading font-black text-dark mb-6 tracking-tight leading-[1.05]">
-            Não existe treino igual<br /> para <span className="text-gradient-cta">todo mundo.</span>
+          <h2 className="text-3xl sm:text-4xl md:text-5xl lg:text-[3.4rem] font-heading font-black text-dark mb-6 tracking-tight leading-[1.1]">
+            Não existe treino igual para todo mundo,{' '}
+            <span className="text-gradient-cta">principalmente quem sofre com dores crônicas.</span>
           </h2>
           <p className="text-lg sm:text-xl text-secondary font-sans leading-relaxed font-normal max-w-2xl mx-auto">
-            Seu treinamento deve considerar sua história, seu momento atual e aquilo que você deseja conquistar.
+            Seu treinamento deve considerar o histórico da sua dor, seu momento atual e aquilo que você deseja conquistar.
           </p>
         </div>
 
@@ -64,7 +65,7 @@ const Benefits = () => {
                 </div>
                 <h3 className="text-2xl sm:text-3xl font-heading font-bold text-dark mb-3">Treino Personalizado</h3>
                 <p className="text-secondary font-sans leading-relaxed text-base sm:text-lg">
-                  Exercícios escolhidos meticulosamente de acordo com seu nível, histórico de lesões, objetivos e necessidades individuais.
+                  Exercícios escolhidos de acordo com o seu contexto de dor, histórico de lesões, objetivos e necessidades.
                 </p>
               </div>
               
@@ -133,7 +134,7 @@ const Benefits = () => {
               <div className="w-14 h-14 bg-primary/10 border border-primary/15 rounded-2xl flex items-center justify-center mb-6 group-hover:rotate-12 transition-transform duration-500">
                 <UserCheck size={28} className="text-primary" />
               </div>
-              <h3 className="text-2xl font-heading font-bold text-dark mb-3">Entenda Seu Corpo</h3>
+              <h3 className="text-2xl font-heading font-bold text-dark mb-3">Entender os Sinais do Seu Corpo</h3>
               <p className="text-secondary font-sans leading-relaxed text-sm mb-6">
                 Identificamos os fatores reais que limitam seus movimentos e causam sobrecarga no dia a dia.
               </p>

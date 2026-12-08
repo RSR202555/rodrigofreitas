@@ -8,9 +8,9 @@ import supabaseSync from '../services/supabaseSyncService.js';
 const router = express.Router();
 
 const PLANS = {
-  mensal: { id: 'mensal', name: 'Plano Mensal', amount: 297.00, period: '1 mês' },
-  trimestral: { id: 'trimestral', name: 'Plano Trimestral (Mais Escolhido)', amount: 797.00, period: '3 meses' },
-  semestral: { id: 'semestral', name: 'Plano Semestral', amount: 1497.00, period: '6 meses' },
+  trimestral: { id: 'trimestral', name: 'Consultoria Trimestral', amount: 627.00, period: 'Acompanhamento de 3 meses' },
+  semestral: { id: 'semestral', name: 'Consultoria Semestral (Mais Escolhido)', amount: 927.00, period: 'Acompanhamento de 6 meses' },
+  anual: { id: 'anual', name: 'Mentoria Anual', amount: 1397.00, period: 'Acompanhamento de 12 meses' },
 };
 
 // Create Order and Mercado Pago Preference

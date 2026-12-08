@@ -85,8 +85,8 @@ const CheckoutModal = ({ isOpen, onClose, selectedPlan }) => {
           </h3>
           <p className="text-sm text-secondary mt-1">
             Plano selecionado: <span className="font-bold text-primary">{selectedPlan.name}</span> —{' '}
-            <span className="font-black text-cta text-base">{selectedPlan.price}</span>
-            <span className="text-xs text-secondary">{selectedPlan.period}</span>
+            <span className="font-black text-cta text-base">{selectedPlan.price}</span>{' '}
+            <span className="text-xs text-secondary">({selectedPlan.period})</span>
           </p>
         </div>
 

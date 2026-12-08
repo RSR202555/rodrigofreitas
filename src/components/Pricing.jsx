@@ -6,48 +6,48 @@ const Pricing = () => {
 
   const plans = [
     {
-      id: "mensal",
-      name: "MENSAL",
-      price: "R$ 297",
-      period: "/mês",
-      description: "Para começar seu acompanhamento.",
+      id: "trimestral",
+      name: "Consultoria Trimestral",
+      price: "R$ 627,00",
+      installments: "à vista ou 3x de R$ 209,00 no cartão",
+      period: "Acompanhamento de 3 meses",
       features: [
-        "Avaliação inicial",
-        "Treino personalizado",
-        "Acompanhamento individual",
-        "Ajustes do treino"
+        "Avaliação on-line da dor",
+        "1 encontro via chamada de vídeo",
+        "Suporte via WhatsApp",
+        "Análise da execução através de vídeos",
+        "Acesso à plataforma de exercícios"
       ],
       highlighted: false
     },
     {
-      id: "trimestral",
-      name: "TRIMESTRAL",
+      id: "semestral",
+      name: "Consultoria Semestral",
       badge: "MAIS ESCOLHIDO",
-      price: "R$ 797",
-      period: " / 3 meses",
-      description: "Mais tempo para construir consistência.",
+      price: "R$ 927,00",
+      installments: "à vista ou 6x de R$ 154,50 no cartão",
+      period: "Acompanhamento de 6 meses",
       features: [
-        "Avaliação inicial completa",
-        "Treino personalizado",
-        "Acompanhamento individual",
-        "Ajustes periódicos",
-        "Orientação na evolução",
-        "Acompanhamento de resultados"
+        "Avaliação on-line da dor",
+        "2 encontros via chamada de vídeo",
+        "Suporte via WhatsApp",
+        "Análise da execução através de vídeos",
+        "Acesso à plataforma de exercícios"
       ],
       highlighted: true
     },
     {
-      id: "semestral",
-      name: "SEMESTRAL",
-      price: "R$ 1.497",
-      period: " / 6 meses",
-      description: "Para quem busca mudança consistente.",
+      id: "anual",
+      name: "Mentoria Anual",
+      price: "R$ 1.397,00",
+      installments: "à vista ou em até 10x de R$ 137,00 no cartão",
+      period: "Acompanhamento de 12 meses",
       features: [
-        "Avaliação inicial",
-        "Treino personalizado",
-        "Acompanhamento individual",
-        "Ajustes periódicos",
-        "Acompanhamento de resultados"
+        "Avaliação on-line da dor",
+        "3 encontros via chamada de vídeo",
+        "Suporte via WhatsApp",
+        "Análise da execução através de vídeos",
+        "Acesso à plataforma de exercícios"
       ],
       highlighted: false
     }
@@ -88,33 +88,36 @@ const Pricing = () => {
                 </div>
               )}
 
-              <div className="text-center mb-10 pb-10 border-b border-gray-100">
-                <h3 className={`text-xs font-bold mb-6 tracking-widest uppercase ${
+              <div className="text-center mb-8 pb-8 border-b border-gray-100">
+                <h3 className={`text-xs font-bold mb-2 tracking-widest uppercase ${
                   plan.highlighted ? 'text-cta' : 'text-secondary'
                 }`}>
                   {plan.name}
                 </h3>
+                <span className="block text-xs font-medium text-gray-400 mb-5">
+                  ({plan.period})
+                </span>
                 <div className="flex items-baseline justify-center">
-                  <span className="text-5xl md:text-6xl font-heading font-black tracking-tighter text-primary">
+                  <span className="text-4xl xl:text-5xl font-heading font-black tracking-tighter text-primary">
                     {plan.price}
                   </span>
                 </div>
-                <span className={`block mt-2 font-medium ${
-                    plan.highlighted ? 'text-secondary' : 'text-gray-400'
+                <span className={`block mt-2.5 text-sm font-semibold ${
+                    plan.highlighted ? 'text-cta' : 'text-secondary'
                 }`}>
-                  {plan.period}
+                  {plan.installments}
                 </span>
               </div>
 
-              <ul className="space-y-6 mb-12 flex-grow">
+              <ul className="space-y-5 mb-10 flex-grow">
                 {plan.features.map((feature, index) => (
                   <li key={index} className="flex items-start">
-                    <span className={`flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center mr-4 ${
+                    <span className={`flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center mr-4 mt-0.5 ${
                       plan.highlighted ? 'bg-cta/10 text-cta' : 'bg-gray-100 text-gray-400'
                     }`}>
                       <span className="font-bold text-xs">✓</span>
                     </span>
-                    <span className={`font-normal text-lg ${
+                    <span className={`font-normal text-base sm:text-lg ${
                       plan.highlighted ? 'text-dark' : 'text-secondary'
                     }`}>{feature}</span>
                   </li>

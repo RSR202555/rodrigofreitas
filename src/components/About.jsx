@@ -39,7 +39,7 @@ const About = () => {
                 Meu propósito é ajudar você a recuperar a confiança para se movimentar sem limitações.
               </p>
               <p>
-                Cada acompanhamento começa entendendo a sua realidade: histórico, rotina, objetivos e nível atual de condicionamento. Não acredito em treinos genéricos, acredito em estratégias adaptadas ao seu corpo.
+                Cada acompanhamento começa entendendo a sua realidade: histórico de dor, rotina, objetivos e nível atual de condicionamento. Não acredito em treinos genéricos, porque quem convive com dores crônicas precisa de exercícios escolhidos e adaptados às suas limitações, evoluindo com segurança para recuperar força e autonomia.
               </p>
             </div>
 
