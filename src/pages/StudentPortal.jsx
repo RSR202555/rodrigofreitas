@@ -178,7 +178,7 @@ const StudentPortal = () => {
                       </div>
 
                       <a
-                        href={mfittLink.startsWith('http') ? mfittLink : `https://${mfittLink}`}
+                        href={/^https?:\/\//i.test(mfittLink) ? mfittLink : `https://${mfittLink}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center justify-center gap-2 bg-cta hover:bg-cta-hover text-white font-bold py-3.5 px-6 rounded-2xl shadow-[0_10px_20px_rgba(14,110,96,0.3)] transition-all text-sm flex-shrink-0 hover:-translate-y-0.5"
@@ -443,7 +443,7 @@ const StudentPortal = () => {
 
                     {mfittLink ? (
                       <a
-                        href={mfittLink.startsWith('http') ? mfittLink : `https://${mfittLink}`}
+                        href={/^https?:\/\//i.test(mfittLink) ? mfittLink : `https://${mfittLink}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center justify-center gap-2 bg-cta hover:bg-cta-hover text-white font-bold py-3 px-6 rounded-xl text-xs transition-colors flex-shrink-0"

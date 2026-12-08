@@ -1,22 +1,31 @@
 import express from 'express';
 import jwt from 'jsonwebtoken';
-import supabase, { formatStudentRow } from '../db/supabaseClient.js';
-import { authenticateToken } from '../middleware/authMiddleware.js';
+import supabase, { formatStudentRow, findStudentByUserOrEmail } from '../db/supabaseClient.js';
+import { authenticateToken, getJwtSecret } from '../middleware/authMiddleware.js';
+import { createRateLimiter } from '../middleware/rateLimit.js';
+import { isValidEmail } from '../utils/validation.js';
 import {
   ensureSupabaseAuthUser,
+  findAuthUserByEmail,
   verifyPasswordWithSupabase,
 } from '../services/supabaseAuthHelper.js';
 
 const router = express.Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'rodrigo_freitas_alivia_dor_fitness_secret_2026_jwt_token';
+const loginLimiter = createRateLimiter({ windowMs: 15 * 60_000, max: 20, message: 'Muitas tentativas de login. Aguarde alguns minutos.' });
+const setupLimiter = createRateLimiter({ windowMs: 15 * 60_000, max: 15, message: 'Muitas tentativas. Aguarde alguns minutos.' });
 
 // Login (Gestor or Aluno)
-router.post('/login', async (req, res) => {
+router.post('/login', loginLimiter, async (req, res) => {
   try {
     const { email, password, targetRole } = req.body;
 
-    if (!email || !password) {
-      return res.status(400).json({ error: 'E-mail e senha são obrigatórios' });
+    if (!email || !password || !isValidEmail(email)) {
+      return res.status(400).json({ error: 'E-mail válido e senha são obrigatórios' });
+    }
+
+    const jwtSecret = getJwtSecret();
+    if (!jwtSecret) {
+      return res.status(500).json({ error: 'Configuração de segurança ausente no servidor' });
     }
 
     const cleanEmail = email.toLowerCase().trim();
@@ -97,12 +106,7 @@ router.post('/login', async (req, res) => {
 
     let student = null;
     if (profile.role === 'aluno') {
-      const { data: studentRow } = await supabase
-        .from('students')
-        .select('*')
-        .or(`user_id.eq.${profile.id},email.eq.${cleanEmail}`)
-        .limit(1)
-        .maybeSingle();
+      const studentRow = await findStudentByUserOrEmail(profile.id, cleanEmail);
 
       student = formatStudentRow(studentRow);
       if (student && student.access_active === 0) {
@@ -114,8 +118,8 @@ router.post('/login', async (req, res) => {
 
     const token = jwt.sign(
       { id: profile.id, email: profile.email, role: profile.role },
-      JWT_SECRET,
-      { expiresIn: '7d' }
+      jwtSecret,
+      { expiresIn: '2d' }
     );
 
     return res.json({
@@ -140,12 +144,7 @@ router.get('/me', authenticateToken, async (req, res) => {
   try {
     let student = null;
     if (req.user.role === 'aluno') {
-      const { data: studentRow } = await supabase
-        .from('students')
-        .select('*')
-        .or(`user_id.eq.${req.user.id},email.eq.${req.user.email}`)
-        .limit(1)
-        .maybeSingle();
+      const studentRow = await findStudentByUserOrEmail(req.user.id, req.user.email);
       student = formatStudentRow(studentRow);
     }
 
@@ -160,12 +159,16 @@ router.get('/me', authenticateToken, async (req, res) => {
 });
 
 // Verify Access Token for Student (used for direct Anamnese access & password setting)
-router.get('/verify-access-token/:token', async (req, res) => {
+router.get('/verify-access-token/:token', setupLimiter, async (req, res) => {
   try {
     const { token } = req.params;
+    if (!token || token.length < 16) {
+      return res.status(400).json({ error: 'Token de acesso inválido' });
+    }
+
     const { data: student, error } = await supabase
       .from('students')
-      .select('*')
+      .select('id, name, email, status, user_id, access_active')
       .eq('access_token', token)
       .maybeSingle();
 
@@ -174,13 +177,15 @@ router.get('/verify-access-token/:token', async (req, res) => {
       return res.status(404).json({ error: 'Token de acesso não encontrado ou expirado' });
     }
 
+    if (student.access_active === false || student.access_active === 0) {
+      return res.status(403).json({ error: 'Acesso suspenso para este aluno' });
+    }
+
     return res.json({
       student: {
         id: student.id,
         name: student.name,
         email: student.email,
-        phone: student.phone,
-        cpf: student.cpf,
         status: student.status,
       },
       hasAccount: Boolean(student.user_id),
@@ -191,17 +196,22 @@ router.get('/verify-access-token/:token', async (req, res) => {
   }
 });
 
-// Set Password / Activate Account for Student
-router.post('/setup-password', async (req, res) => {
+// Set Password / Activate Account for Student (first-time activation only)
+router.post('/setup-password', setupLimiter, async (req, res) => {
   try {
     const { accessToken, password } = req.body;
 
-    if (!accessToken || !password) {
+    if (!accessToken || typeof accessToken !== 'string' || accessToken.length < 16 || !password || typeof password !== 'string') {
       return res.status(400).json({ error: 'Token e nova senha são obrigatórios' });
     }
 
-    if (password.length < 6) {
-      return res.status(400).json({ error: 'A senha deve conter no mínimo 6 caracteres' });
+    if (password.length < 6 || password.length > 128) {
+      return res.status(400).json({ error: 'A senha deve conter entre 6 e 128 caracteres' });
+    }
+
+    const jwtSecret = getJwtSecret();
+    if (!jwtSecret) {
+      return res.status(500).json({ error: 'Configuração de segurança ausente no servidor' });
     }
 
     const { data: student, error } = await supabase
@@ -213,6 +223,18 @@ router.post('/setup-password', async (req, res) => {
     if (error) throw error;
     if (!student) {
       return res.status(404).json({ error: 'Token de acesso inválido' });
+    }
+
+    if (student.access_active === false || student.access_active === 0) {
+      return res.status(403).json({ error: 'Seu acesso à consultoria está temporariamente suspenso.' });
+    }
+
+    // Prevent account takeover: block setup-password once an account already exists
+    const existingAuthUser = student.user_id ? { id: student.user_id } : await findAuthUserByEmail(student.email);
+    if (existingAuthUser) {
+      return res.status(403).json({
+        error: 'Sua conta já foi ativada anteriormente. Utilize a tela de login para acessar.',
+      });
     }
 
     const profile = await ensureSupabaseAuthUser({
@@ -232,8 +254,8 @@ router.post('/setup-password', async (req, res) => {
 
     const token = jwt.sign(
       { id: profile.id, email: student.email, role: 'aluno' },
-      JWT_SECRET,
-      { expiresIn: '7d' }
+      jwtSecret,
+      { expiresIn: '2d' }
     );
 
     return res.json({

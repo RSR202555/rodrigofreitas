@@ -1,7 +1,13 @@
 import jwt from 'jsonwebtoken';
-import supabase from '../db/supabaseClient.js';
+import supabase, { findStudentByUserOrEmail } from '../db/supabaseClient.js';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'rodrigo_freitas_alivia_dor_fitness_secret_2026_jwt_token';
+/**
+ * Returns the configured JWT signing secret; fails closed when missing.
+ */
+export function getJwtSecret() {
+  const secret = (process.env.JWT_SECRET || '').trim();
+  return secret || null;
+}
 
 export async function authenticateToken(req, res, next) {
   try {
@@ -16,9 +22,15 @@ export async function authenticateToken(req, res, next) {
       return res.status(500).json({ error: 'Banco de dados Supabase não configurado no servidor.' });
     }
 
+    const jwtSecret = getJwtSecret();
+    if (!jwtSecret) {
+      console.error('[AUTH MIDDLEWARE] JWT_SECRET não configurado no servidor.');
+      return res.status(500).json({ error: 'Configuração de segurança ausente no servidor' });
+    }
+
     let decoded;
     try {
-      decoded = jwt.verify(token, JWT_SECRET);
+      decoded = jwt.verify(token, jwtSecret);
     } catch {
       return res.status(403).json({ error: 'Sessão expirada ou token inválido' });
     }
@@ -31,6 +43,15 @@ export async function authenticateToken(req, res, next) {
 
     if (error || !user) {
       return res.status(403).json({ error: 'Usuário não encontrado' });
+    }
+
+    if (user.role === 'aluno') {
+      const student = await findStudentByUserOrEmail(user.id, user.email);
+      if (student && (student.access_active === false || student.access_active === 0)) {
+        return res.status(403).json({
+          error: 'Seu acesso à consultoria está temporariamente suspenso. Entre em contato com o suporte.',
+        });
+      }
     }
 
     req.user = user;

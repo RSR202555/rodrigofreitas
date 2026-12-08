@@ -1,9 +1,50 @@
 import express from 'express';
+import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import supabase from '../db/supabaseClient.js';
 import { getPaymentDetails } from '../services/mercadoPagoService.js';
 
 const router = express.Router();
+
+/**
+ * Verifies Mercado Pago's x-signature HMAC-SHA256 header when MERCADO_PAGO_WEBHOOK_SECRET is configured.
+ */
+function verifyMercadoPagoSignature(req, dataId) {
+  const secret = (process.env.MERCADO_PAGO_WEBHOOK_SECRET || '').trim();
+  if (!secret) {
+    console.warn('[MERCADO PAGO WEBHOOK] Aviso: MERCADO_PAGO_WEBHOOK_SECRET não configurado; validando apenas via consulta oficial à API.');
+    return true;
+  }
+
+  const xSignature = req.headers['x-signature'];
+  const xRequestId = req.headers['x-request-id'];
+  if (!xSignature || !xRequestId || !dataId) {
+    return false;
+  }
+
+  let ts = '';
+  let v1 = '';
+  for (const part of String(xSignature).split(',')) {
+    const [key, value] = part.split('=', 2).map((s) => s.trim());
+    if (key === 'ts') ts = value;
+    if (key === 'v1') v1 = value;
+  }
+
+  if (!ts || !v1) {
+    return false;
+  }
+
+  const manifest = `id:${String(dataId).toLowerCase()};request-id:${xRequestId};ts:${ts};`;
+  const expected = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
+
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  const receivedBuf = Buffer.from(v1, 'utf8');
+  if (expectedBuf.length !== receivedBuf.length) {
+    return false;
+  }
+
+  return crypto.timingSafeEqual(expectedBuf, receivedBuf);
+}
 
 function safeJsonParse(val) {
   if (!val) return null;
@@ -130,6 +171,11 @@ router.post('/mercadopago', async (req, res) => {
     const paymentId = (data && data.id) || req.query['data.id'] || req.query.id;
     const topic = type || req.body?.topic || req.query.topic;
 
+    if (paymentId && !verifyMercadoPagoSignature(req, paymentId)) {
+      console.warn('[MERCADO PAGO WEBHOOK] Assinatura x-signature inválida rejeitada.');
+      return res.status(401).json({ error: 'Assinatura de webhook inválida' });
+    }
+
     if (topic === 'payment' || action === 'payment.created' || action === 'payment.updated' || paymentId) {
       if (!paymentId) {
         return res.status(200).send('No paymentId');
@@ -152,7 +198,7 @@ router.post('/mercadopago', async (req, res) => {
             .eq('id', orderId)
             .maybeSingle();
 
-          if (order) {
+          if (order && Number(amount) >= Number(order.amount)) {
             await processApprovedPayment({
               orderId: order.id,
               studentId: order.student_id,
@@ -161,6 +207,8 @@ router.post('/mercadopago', async (req, res) => {
               amount,
               rawData: paymentInfo,
             });
+          } else if (order) {
+            console.warn(`[MERCADO PAGO VERIFY] Valor pago (${amount}) menor que o valor do pedido (${order.amount}) para OrderId=${orderId}`);
           }
         }
       }

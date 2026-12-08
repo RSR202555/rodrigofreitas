@@ -1,8 +1,9 @@
 import express from 'express';
 import { v4 as uuidv4 } from 'uuid';
-import supabase, { formatStudentRow, getClientUrl } from '../db/supabaseClient.js';
+import supabase, { formatStudentRow, getClientUrl, findStudentByUserOrEmail } from '../db/supabaseClient.js';
 import { authenticateToken, requireGestor } from '../middleware/authMiddleware.js';
 import { ensureSupabaseAuthUser } from '../services/supabaseAuthHelper.js';
+import { ALLOWED_STUDENT_STATUSES, isValidEmail, isValidHttpUrl, isValidUuid } from '../utils/validation.js';
 
 const router = express.Router();
 
@@ -76,14 +77,8 @@ router.get('/', authenticateToken, requireGestor, async (req, res) => {
 // Get logged-in student profile
 router.get('/me', authenticateToken, async (req, res) => {
   try {
-    const { data: student, error } = await supabase
-      .from('students')
-      .select('*')
-      .or(`user_id.eq.${req.user.id},email.eq.${req.user.email}`)
-      .limit(1)
-      .maybeSingle();
+    const student = await findStudentByUserOrEmail(req.user.id, req.user.email);
 
-    if (error) throw error;
     if (!student) {
       return res.status(404).json({ error: 'Aluno não encontrado' });
     }
@@ -147,15 +142,26 @@ router.get('/:id', authenticateToken, requireGestor, async (req, res) => {
 router.put('/:id', authenticateToken, requireGestor, async (req, res) => {
   try {
     const { id } = req.params;
+    if (!isValidUuid(id)) {
+      return res.status(400).json({ error: 'ID de aluno inválido' });
+    }
+
     const { name, email, phone, cpf, mfittLink } = req.body;
+    if (email !== undefined && !isValidEmail(email)) {
+      return res.status(400).json({ error: 'E-mail inválido' });
+    }
+    if (mfittLink !== undefined && mfittLink && String(mfittLink).trim() !== '' && !isValidHttpUrl(mfittLink)) {
+      return res.status(400).json({ error: 'O link do MFITT deve começar com http:// ou https://' });
+    }
+
     const now = new Date().toISOString();
 
     const updateFields = { updated_at: now };
-    if (name !== undefined) updateFields.name = name;
-    if (email !== undefined) updateFields.email = email;
+    if (name !== undefined) updateFields.name = String(name).trim();
+    if (email !== undefined) updateFields.email = String(email).toLowerCase().trim();
     if (phone !== undefined) updateFields.phone = phone;
     if (cpf !== undefined) updateFields.cpf = cpf;
-    if (mfittLink !== undefined) updateFields.mfitt_link = mfittLink;
+    if (mfittLink !== undefined) updateFields.mfitt_link = mfittLink ? String(mfittLink).trim() : null;
 
     const { data: updated, error } = await supabase
       .from('students')
@@ -177,6 +183,12 @@ router.post('/:id/status', authenticateToken, requireGestor, async (req, res) =>
   try {
     const { id } = req.params;
     const { status } = req.body;
+    if (!isValidUuid(id)) {
+      return res.status(400).json({ error: 'ID de aluno inválido' });
+    }
+    if (!ALLOWED_STUDENT_STATUSES.has(status)) {
+      return res.status(400).json({ error: 'Status inválido' });
+    }
     const now = new Date().toISOString();
 
     const { error } = await supabase
@@ -245,8 +257,14 @@ router.post('/manual-create', authenticateToken, requireGestor, async (req, res)
   try {
     const { name, email, phone, cpf, status = 'AGUARDANDO_ANAMNESE', password, mfittLink } = req.body;
 
-    if (!name || !email) {
-      return res.status(400).json({ error: 'Nome e e-mail são obrigatórios' });
+    if (!name || !email || !isValidEmail(email)) {
+      return res.status(400).json({ error: 'Nome e e-mail válido são obrigatórios' });
+    }
+    if (!ALLOWED_STUDENT_STATUSES.has(status)) {
+      return res.status(400).json({ error: 'Status inicial inválido' });
+    }
+    if (mfittLink && String(mfittLink).trim() !== '' && !isValidHttpUrl(mfittLink)) {
+      return res.status(400).json({ error: 'O link do MFITT deve começar com http:// ou https://' });
     }
 
     const cleanEmail = email.toLowerCase().trim();

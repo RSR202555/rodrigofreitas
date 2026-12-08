@@ -45,6 +45,32 @@ export function formatStudentRow(row) {
 }
 
 /**
+ * Safely locates a student by linked user_id first, then by normalized email without PostgREST filter interpolation.
+ */
+export async function findStudentByUserOrEmail(userId, email) {
+  if (!supabase) return null;
+  if (userId) {
+    const { data: byUser } = await supabase
+      .from('students')
+      .select('*')
+      .eq('user_id', userId)
+      .limit(1)
+      .maybeSingle();
+    if (byUser) return byUser;
+  }
+  if (email) {
+    const { data: byEmail } = await supabase
+      .from('students')
+      .select('*')
+      .eq('email', String(email).toLowerCase().trim())
+      .limit(1)
+      .maybeSingle();
+    if (byEmail) return byEmail;
+  }
+  return null;
+}
+
+/**
  * Resolves the public frontend base URL for redirects, invite links, and Mercado Pago webhooks.
  */
 export function getClientUrl(req) {

@@ -1,7 +1,8 @@
 import express from 'express';
 import { v4 as uuidv4 } from 'uuid';
-import supabase from '../db/supabaseClient.js';
+import supabase, { findStudentByUserOrEmail } from '../db/supabaseClient.js';
 import { authenticateToken, requireGestor } from '../middleware/authMiddleware.js';
+import { ALLOWED_PROTOCOL_STATUSES, isValidHttpUrl, isValidUuid } from '../utils/validation.js';
 
 const router = express.Router();
 
@@ -85,8 +86,14 @@ router.post('/admin/save', authenticateToken, requireGestor, async (req, res) =>
       status = 'draft',
     } = req.body;
 
-    if (!studentId || !name) {
+    if (!studentId || !isValidUuid(studentId) || !name || typeof name !== 'string' || name.trim() === '') {
       return res.status(400).json({ error: 'Identificação do aluno e nome do protocolo são obrigatórios' });
+    }
+    if (!ALLOWED_PROTOCOL_STATUSES.has(status)) {
+      return res.status(400).json({ error: 'Status do protocolo inválido' });
+    }
+    if (mfittLink && String(mfittLink).trim() !== '' && !isValidHttpUrl(mfittLink)) {
+      return res.status(400).json({ error: 'O link do MFITT deve começar com http:// ou https://' });
     }
 
     const { data: student, error: studentErr } = await supabase
@@ -229,14 +236,8 @@ router.get('/my-protocol', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: 'Endpoint exclusivo para alunos' });
     }
 
-    const { data: student, error: studentErr } = await supabase
-      .from('students')
-      .select('*')
-      .or(`user_id.eq.${req.user.id},email.eq.${req.user.email}`)
-      .limit(1)
-      .maybeSingle();
+    const student = await findStudentByUserOrEmail(req.user.id, req.user.email);
 
-    if (studentErr) throw studentErr;
     if (!student) {
       return res.status(404).json({ error: 'Cadastro de aluno não localizado' });
     }

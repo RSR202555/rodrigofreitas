@@ -3,8 +3,11 @@ import { v4 as uuidv4 } from 'uuid';
 import supabase, { getClientUrl } from '../db/supabaseClient.js';
 import { createCheckoutPreference } from '../services/mercadoPagoService.js';
 import { processApprovedPayment } from './webhooks.js';
+import { createRateLimiter } from '../middleware/rateLimit.js';
+import { isValidEmail, isValidUuid, maskEmail } from '../utils/validation.js';
 
 const router = express.Router();
+const checkoutLimiter = createRateLimiter({ windowMs: 15 * 60_000, max: 30, message: 'Muitas requisições de checkout. Aguarde alguns minutos.' });
 
 const PLANS = {
   trimestral: { id: 'trimestral', name: 'Consultoria Trimestral', amount: 627.00, period: 'Acompanhamento de 3 meses' },
@@ -13,12 +16,12 @@ const PLANS = {
 };
 
 // Create Order and Mercado Pago Preference
-router.post('/create-order', async (req, res) => {
+router.post('/create-order', checkoutLimiter, async (req, res) => {
   try {
     const { name, email, phone, cpf, planId } = req.body;
 
-    if (!name || !email || !planId) {
-      return res.status(400).json({ error: 'Nome, e-mail e plano são obrigatórios' });
+    if (!name || typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 120 || !isValidEmail(email) || !planId) {
+      return res.status(400).json({ error: 'Nome, e-mail válido e plano são obrigatórios' });
     }
 
     const plan = PLANS[planId];
@@ -64,22 +67,8 @@ router.post('/create-order', async (req, res) => {
 
       if (insertErr) throw insertErr;
       student = insertedStudent;
-    } else {
-      const { data: updatedStudent, error: updateErr } = await supabase
-        .from('students')
-        .update({
-          name: name.trim(),
-          phone: cleanPhone || student.phone || null,
-          cpf: cleanCpf || student.cpf || null,
-          updated_at: now,
-        })
-        .eq('id', student.id)
-        .select('*')
-        .single();
-
-      if (updateErr) throw updateErr;
-      student = updatedStudent;
     }
+    // Keep existing student PII untouched on unauthenticated order creation
 
     // Create Order
     const orderId = uuidv4();
@@ -130,17 +119,21 @@ router.post('/create-order', async (req, res) => {
     });
   } catch (error) {
     console.error('[CREATE ORDER ERROR]', error);
-    return res.status(500).json({ error: error.message || 'Erro ao criar pedido e preferência de pagamento' });
+    return res.status(500).json({ error: 'Erro ao criar pedido e preferência de pagamento' });
   }
 });
 
 // Get Order Details
-router.get('/order/:orderId', async (req, res) => {
+router.get('/order/:orderId', checkoutLimiter, async (req, res) => {
   try {
     const { orderId } = req.params;
+    if (!isValidUuid(orderId)) {
+      return res.status(400).json({ error: 'Identificador de pedido inválido' });
+    }
+
     const { data: order, error } = await supabase
       .from('orders')
-      .select('*, students(name, email, phone, access_token, status)')
+      .select('id, plan_id, plan_name, amount, status, created_at, students(name, email, access_token, status, user_id)')
       .eq('id', orderId)
       .maybeSingle();
 
@@ -151,7 +144,7 @@ router.get('/order/:orderId', async (req, res) => {
 
     const { data: payment } = await supabase
       .from('payments')
-      .select('*')
+      .select('id, status, payment_method, amount, created_at')
       .eq('order_id', orderId)
       .order('created_at', { ascending: false })
       .limit(1)
@@ -159,14 +152,14 @@ router.get('/order/:orderId', async (req, res) => {
 
     const studentInfo = order.students || {};
     const { students: _omit, ...orderFields } = order;
+    const canExposeFirstAccessToken = order.status === 'paid' && !studentInfo.user_id;
 
     return res.json({
       order: {
         ...orderFields,
         student_name: studentInfo.name || null,
-        student_email: studentInfo.email || null,
-        student_phone: studentInfo.phone || null,
-        access_token: studentInfo.access_token || null,
+        student_email: studentInfo.email ? maskEmail(studentInfo.email) : null,
+        access_token: canExposeFirstAccessToken ? (studentInfo.access_token || null) : null,
         student_status: studentInfo.status || null,
       },
       payment: payment || null,
@@ -177,13 +170,21 @@ router.get('/order/:orderId', async (req, res) => {
   }
 });
 
-// Simulator endpoint for testing approved payments
+// Simulator endpoint for local development testing ONLY (disabled in production or when MP is active)
 router.post('/simulate-payment', async (req, res) => {
   try {
+    const isSimulationAllowed =
+      process.env.NODE_ENV !== 'production' &&
+      !process.env.MERCADO_PAGO_ACCESS_TOKEN;
+
+    if (!isSimulationAllowed) {
+      return res.status(403).json({ error: 'Simulação de pagamento desabilitada neste ambiente.' });
+    }
+
     const { orderId, paymentMethod = 'pix' } = req.body;
 
-    if (!orderId) {
-      return res.status(400).json({ error: 'orderId é obrigatório' });
+    if (!orderId || !isValidUuid(orderId)) {
+      return res.status(400).json({ error: 'orderId válido é obrigatório' });
     }
 
     const { data: order, error: orderErr } = await supabase

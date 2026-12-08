@@ -30,6 +30,9 @@ const FirstAccessPage = () => {
         return res.json();
       })
       .then(data => {
+        if (data.hasAccount) {
+          throw new Error('Sua conta já foi ativada anteriormente. Faça login com seu e-mail e senha.');
+        }
         setStudentInfo(data.student);
       })
       .catch(err => {

@@ -2,6 +2,7 @@ import express from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import supabase from '../db/supabaseClient.js';
 import { authenticateToken, requireGestor } from '../middleware/authMiddleware.js';
+import { ALLOWED_ANAMNESIS_STATUSES, isValidUuid } from '../utils/validation.js';
 
 const router = express.Router();
 
@@ -95,6 +96,10 @@ router.get('/questions', async (req, res) => {
 router.get('/by-token/:token', async (req, res) => {
   try {
     const { token } = req.params;
+    if (!token || token.length < 16) {
+      return res.status(400).json({ error: 'Token de acesso inválido' });
+    }
+
     const { data: student, error: studentErr } = await supabase
       .from('students')
       .select('*')
@@ -104,6 +109,10 @@ router.get('/by-token/:token', async (req, res) => {
     if (studentErr) throw studentErr;
     if (!student) {
       return res.status(404).json({ error: 'Token de acesso inválido ou expirado' });
+    }
+
+    if (student.access_active === false || student.access_active === 0) {
+      return res.status(403).json({ error: 'Acesso suspenso para este aluno' });
     }
 
     const { data: order } = await supabase
@@ -169,23 +178,27 @@ router.get('/by-token/:token', async (req, res) => {
   }
 });
 
-// Save Draft (Auto-save in real-time)
+// Save Draft (Auto-save in real-time) - requires valid access_token
 router.post('/save-draft', async (req, res) => {
   try {
-    const { token, studentId, answers, currentStep } = req.body;
+    const { token, answers, currentStep } = req.body;
 
-    let student = null;
-    if (token) {
-      const { data } = await supabase.from('students').select('*').eq('access_token', token).maybeSingle();
-      student = data;
-    } else if (studentId) {
-      const { data } = await supabase.from('students').select('*').eq('id', studentId).maybeSingle();
-      student = data;
+    if (!token || typeof token !== 'string' || token.length < 16) {
+      return res.status(401).json({ error: 'Token de acesso obrigatório para salvar anamnese' });
     }
+
+    const { data: student } = await supabase.from('students').select('*').eq('access_token', token).maybeSingle();
 
     if (!student) {
       return res.status(404).json({ error: 'Aluno não identificado' });
     }
+
+    if (student.access_active === false || student.access_active === 0) {
+      return res.status(403).json({ error: 'Acesso suspenso para este aluno' });
+    }
+
+    const parsedStep = Number(currentStep);
+    const safeStep = Number.isInteger(parsedStep) && parsedStep >= 1 && parsedStep <= 5 ? parsedStep : 1;
 
     let { data: anamnesis } = await supabase
       .from('anamneses')
@@ -202,7 +215,7 @@ router.post('/save-draft', async (req, res) => {
           id: uuidv4(),
           student_id: student.id,
           status: 'em_andamento',
-          current_step: currentStep || 1,
+          current_step: safeStep,
           started_at: now,
           created_at: now,
           updated_at: now,
@@ -218,7 +231,7 @@ router.post('/save-draft', async (req, res) => {
         .from('anamneses')
         .update({
           status: newStatus,
-          current_step: currentStep || anamnesis.current_step,
+          current_step: safeStep || anamnesis.current_step,
           started_at: startedAt,
           updated_at: now,
         })
@@ -241,22 +254,23 @@ router.post('/save-draft', async (req, res) => {
   }
 });
 
-// Submit Completed Anamnesis
+// Submit Completed Anamnesis - requires valid access_token
 router.post('/submit', async (req, res) => {
   try {
-    const { token, studentId, answers } = req.body;
+    const { token, answers } = req.body;
 
-    let student = null;
-    if (token) {
-      const { data } = await supabase.from('students').select('*').eq('access_token', token).maybeSingle();
-      student = data;
-    } else if (studentId) {
-      const { data } = await supabase.from('students').select('*').eq('id', studentId).maybeSingle();
-      student = data;
+    if (!token || typeof token !== 'string' || token.length < 16) {
+      return res.status(401).json({ error: 'Token de acesso obrigatório para enviar anamnese' });
     }
+
+    const { data: student } = await supabase.from('students').select('*').eq('access_token', token).maybeSingle();
 
     if (!student) {
       return res.status(404).json({ error: 'Aluno não identificado' });
+    }
+
+    if (student.access_active === false || student.access_active === 0) {
+      return res.status(403).json({ error: 'Acesso suspenso para este aluno' });
     }
 
     let { data: anamnesis } = await supabase
@@ -460,6 +474,14 @@ router.put('/admin/status/:anamnesisId', authenticateToken, requireGestor, async
   try {
     const { anamnesisId } = req.params;
     const { status } = req.body;
+
+    if (!isValidUuid(anamnesisId)) {
+      return res.status(400).json({ error: 'ID de anamnese inválido' });
+    }
+    if (!ALLOWED_ANAMNESIS_STATUSES.has(status)) {
+      return res.status(400).json({ error: 'Status de anamnese inválido' });
+    }
+
     const now = new Date().toISOString();
 
     const { error } = await supabase
