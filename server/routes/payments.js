@@ -1,48 +1,62 @@
 import express from 'express';
-import db from '../db/database.js';
+import supabase from '../db/supabaseClient.js';
 import { authenticateToken, requireGestor } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
 
 // List all payments / transactions with filters
-router.get('/', authenticateToken, requireGestor, (req, res) => {
+router.get('/', authenticateToken, requireGestor, async (req, res) => {
   try {
     const { status, search } = req.query;
-    let query = `
-      SELECT p.*, o.plan_name, o.plan_id, s.name as student_name, s.email as student_email, s.phone as student_phone
-      FROM payments p
-      LEFT JOIN orders o ON p.order_id = o.id
-      LEFT JOIN students s ON p.student_id = s.id
-      WHERE 1=1
-    `;
-    const params = [];
+    let query = supabase
+      .from('payments')
+      .select('*, orders(plan_name, plan_id), students(name, email, phone)')
+      .order('created_at', { ascending: false });
 
     if (status && status !== 'todos') {
-      query += ` AND p.status = ?`;
-      params.push(status);
+      query = query.eq('status', status);
     }
 
-    if (search && search.trim() !== '') {
-      query += ` AND (s.name LIKE ? OR s.email LIKE ? OR p.mp_payment_id LIKE ?)`;
-      const term = `%${search.trim()}%`;
-      params.push(term, term, term);
-    }
+    const [{ data: paymentsRaw, error }, { data: approvedRows }, { count: countPending }] = await Promise.all([
+      query,
+      supabase.from('payments').select('amount').eq('status', 'approved'),
+      supabase.from('orders').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
+    ]);
 
-    query += ` ORDER BY p.created_at DESC`;
+    if (error) throw error;
 
-    const payments = db.prepare(query).all(...params);
+    const searchTerm = search && String(search).trim() !== '' ? String(search).trim().toLowerCase() : null;
 
-    // Financial totals
-    const totalApproved = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM payments WHERE status = 'approved'").get().total;
-    const countApproved = db.prepare("SELECT COUNT(*) as count FROM payments WHERE status = 'approved'").get().count;
-    const countPending = db.prepare("SELECT COUNT(*) as count FROM orders WHERE status = 'pending'").get().count;
+    const payments = (paymentsRaw || [])
+      .map((p) => {
+        const { orders: ord, students: st, ...rest } = p;
+        return {
+          ...rest,
+          plan_name: ord?.plan_name || null,
+          plan_id: ord?.plan_id || null,
+          student_name: st?.name || null,
+          student_email: st?.email || null,
+          student_phone: st?.phone || null,
+        };
+      })
+      .filter((p) => {
+        if (!searchTerm) return true;
+        return (
+          (p.student_name || '').toLowerCase().includes(searchTerm) ||
+          (p.student_email || '').toLowerCase().includes(searchTerm) ||
+          (p.mp_payment_id || '').toLowerCase().includes(searchTerm)
+        );
+      });
+
+    const approvedList = approvedRows || [];
+    const totalApproved = approvedList.reduce((acc, p) => acc + Number(p.amount || 0), 0);
 
     return res.json({
       payments,
       summary: {
         totalApproved,
-        countApproved,
-        countPending,
+        countApproved: approvedList.length,
+        countPending: countPending || 0,
       },
     });
   } catch (error) {

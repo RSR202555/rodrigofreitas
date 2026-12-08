@@ -1,22 +1,87 @@
 import express from 'express';
 import { v4 as uuidv4 } from 'uuid';
-import db from '../db/database.js';
+import supabase from '../db/supabaseClient.js';
 import { authenticateToken, requireGestor } from '../middleware/authMiddleware.js';
-import supabaseSync from '../services/supabaseSyncService.js';
 
 const router = express.Router();
 
-// Get all anamnesis questions
-router.get('/questions', (req, res) => {
-  try {
-    const questions = db.prepare(`
-      SELECT * FROM anamnesis_questions 
-      ORDER BY step ASC, order_index ASC
-    `).all();
+const OFFICIAL_QUESTIONS = [
+  { question_key: 'nome_completo', question_number: 'CABECALHO', question_text: 'Nome Completo', description: 'Seu nome completo para cadastro e identificação', type: 'text', options: null, step: 1, order_index: 1, required: true },
+  { question_key: 'email', question_number: 'CABECALHO', question_text: 'E-mail', description: 'E-mail utilizado na contratação', type: 'text', options: null, step: 1, order_index: 2, required: true },
+  { question_key: 'data_nascimento', question_number: 'CABECALHO', question_text: 'Data de Nascimento', description: 'Informe sua data de nascimento', type: 'date', options: null, step: 1, order_index: 3, required: true },
+  { question_key: 'sexo', question_number: 'CABECALHO', question_text: 'Sexo', description: 'Selecione seu sexo biológico', type: 'radio', options: ['Feminino', 'Masculino', 'Prefiro não informar'], step: 1, order_index: 4, required: true },
+  { question_key: 'q1_objetivo', question_number: '1', question_text: '1. Qual o seu objetivo?', description: 'Ex: alívio de dor crônica, fortalecimento, ganho de mobilidade, postura, emagrecimento, qualidade de vida.', type: 'textarea', options: null, step: 1, order_index: 5, required: true },
+  { question_key: 'q2_doenca', question_number: '2', question_text: '2. Possui alguma doença?', description: 'Hipertensão, diabetes, hérnia de disco, cardiopatia, fibromialgia, etc. (Caso não possua, digite "Não")', type: 'textarea', options: null, step: 2, order_index: 6, required: true },
+  { question_key: 'q3_medicamento', question_number: '3', question_text: '3. Faz uso de medicamento?', description: 'Informe se toma algum remédio de uso contínuo ou frequente e quais são.', type: 'textarea', options: null, step: 2, order_index: 7, required: true },
+  { question_key: 'q4_restricao_medica', question_number: '4', question_text: '4. Tem alguma restrição médica?', description: 'Alguma orientação médica proibindo certos exercícios, pesos ou movimentos.', type: 'textarea', options: null, step: 2, order_index: 8, required: true },
+  { question_key: 'q5_cirurgia', question_number: '5', question_text: '5. Já fez alguma cirurgia? Qual?', description: 'Descreva quais cirurgias já realizou e há quanto tempo.', type: 'textarea', options: null, step: 2, order_index: 9, required: true },
+  { question_key: 'q_sedentario', question_number: 'EXTRA', question_text: 'Está sedentário (a)? Se sim, há quanto tempo?', description: 'Ex: Não estou sedentário / Sim, há 6 meses / Sim, há mais de 2 anos.', type: 'textarea', options: null, step: 3, order_index: 10, required: true },
+  { question_key: 'q6_pratica_atividade', question_number: '6', question_text: '6. Já praticou ou pratica algum tipo de atividade física? Qual?', description: 'Musculação, caminhada, pilates, natação, corrida, etc.', type: 'textarea', options: null, step: 3, order_index: 11, required: true },
+  { question_key: 'q7_dias_semana', question_number: '7', question_text: '7. Em média, quantos dias por semana você pratica atividade física moderada a intensa (ex. caminhada rápida)?', description: 'Informe o número de dias por semana (ex: 0, 1, 2, 3, 4, 5, etc.)', type: 'number', options: null, step: 3, order_index: 12, required: true },
+  { question_key: 'q8_minutos_atividade', question_number: '8', question_text: '8. Em média, quantos minutos de atividade física você pratica neste nível?', description: 'Informe a quantidade média em minutos (ex: 30, 45, 60 minutos)', type: 'number', options: null, step: 3, order_index: 13, required: true },
+  { question_key: 'q8_dor_articulacao', question_number: '8', question_text: '8. Atualmente sente algum tipo de dor na articulação? Qual o nível da dor?', description: '0-3 leve (incomoda, mas não atrapalha) | 4-7 moderada (incomoda e limita alguns movimentos) | 8-10 severa (insuportável). Detalhe onde sente e a intensidade.', type: 'textarea', options: null, step: 4, order_index: 14, required: true },
+  { question_key: 'q9_lesao', question_number: '9', question_text: '9. Já sofreu algum tipo de lesão? Ficou com restrição de movimento? Especifique.', description: 'Lesão em ombro, joelho, coluna, quadril, tornozelo, etc.', type: 'textarea', options: null, step: 4, order_index: 15, required: true },
+  { question_key: 'q10_dor_muscular_tardia', question_number: '10', question_text: '10. Sente dor muscular tardia? Especifique.', description: 'Como seu corpo reage após esforços físicos? Sente dores intensas nos dias seguintes?', type: 'textarea', options: null, step: 4, order_index: 16, required: true },
+  { question_key: 'q11_movimento_incomodo', question_number: '11', question_text: '11. Existe algum movimento que causa incômodo ou dor?', description: 'Ex: agachar, levantar os braços acima da cabeça, ficar muito tempo em pé, inclinar o tronco.', type: 'textarea', options: null, step: 4, order_index: 17, required: true },
+  { question_key: 'q12_tempo_sentada', question_number: '12', question_text: '12. Maior parte do tempo sentada, com poucos movimentos.', description: 'Como é seu dia a dia em relação à postura e movimentação? Fica muitas horas na mesma posição?', type: 'textarea', options: null, step: 5, order_index: 18, required: true },
+  { question_key: 'q13_estresse', question_number: '13', question_text: '13. Considera-se uma pessoa estressada? Se SIM, qual período do dia sente um nível maior de estresse?', description: 'Manhã, tarde, noite, ou contínuo?', type: 'textarea', options: null, step: 5, order_index: 19, required: true },
+  { question_key: 'q14_sono', question_number: '14', question_text: '14. Quantas horas em média tem de sono? Horas que vai dormir e hora que acorda?', description: 'Ex: 7 horas por noite. Durmo às 23h e acordo às 06h.', type: 'textarea', options: null, step: 5, order_index: 20, required: true },
+  { question_key: 'q15_profissao_rotina', question_number: '15', question_text: '15. Qual a sua profissão? Relate sua rotina de trabalho, por exemplo:', description: 'Descreva sua ocupação, carga horária e se exige ficar sentado, carregar peso ou esforço repetitivo.', type: 'textarea', options: null, step: 5, order_index: 21, required: true },
+];
 
-    const formatted = questions.map(q => ({
+async function upsertAnswersToSupabase(anamnesisId, answers, now) {
+  if (!answers || typeof answers !== 'object') return;
+  const entries = Object.entries(answers);
+  if (entries.length === 0) return;
+
+  const { data: questions } = await supabase
+    .from('anamnesis_questions')
+    .select('question_key, question_text');
+
+  const questionMap = new Map((questions || []).map((q) => [q.question_key, q.question_text]));
+
+  const records = entries.map(([key, val]) => ({
+    anamnesis_id: anamnesisId,
+    question_key: key,
+    question_text: questionMap.get(key) || key,
+    answer_value: typeof val === 'object' ? JSON.stringify(val) : String(val ?? ''),
+    updated_at: now,
+  }));
+
+  const { error } = await supabase
+    .from('anamnesis_answers')
+    .upsert(records, { onConflict: 'anamnesis_id,question_key' });
+  if (error) throw error;
+}
+
+// Get all anamnesis questions
+router.get('/questions', async (req, res) => {
+  try {
+    let { data: questions, error } = await supabase
+      .from('anamnesis_questions')
+      .select('*')
+      .order('step', { ascending: true })
+      .order('order_index', { ascending: true });
+
+    if (error) throw error;
+
+    if (!questions || questions.length === 0) {
+      const { data: seeded, error: seedErr } = await supabase
+        .from('anamnesis_questions')
+        .upsert(OFFICIAL_QUESTIONS, { onConflict: 'question_key' })
+        .select('*')
+        .order('step', { ascending: true })
+        .order('order_index', { ascending: true });
+      if (!seedErr && seeded) {
+        questions = seeded;
+      } else {
+        questions = OFFICIAL_QUESTIONS;
+      }
+    }
+
+    const formatted = questions.map((q) => ({
       ...q,
-      options: q.options ? JSON.parse(q.options) : null,
+      options: typeof q.options === 'string' ? JSON.parse(q.options) : q.options,
     }));
 
     return res.json({ questions: formatted });
@@ -27,38 +92,62 @@ router.get('/questions', (req, res) => {
 });
 
 // Get Anamnesis and current answers by student token (public link sent after checkout)
-router.get('/by-token/:token', (req, res) => {
+router.get('/by-token/:token', async (req, res) => {
   try {
     const { token } = req.params;
-    const student = db.prepare('SELECT * FROM students WHERE access_token = ?').get(token);
+    const { data: student, error: studentErr } = await supabase
+      .from('students')
+      .select('*')
+      .eq('access_token', token)
+      .maybeSingle();
 
+    if (studentErr) throw studentErr;
     if (!student) {
       return res.status(404).json({ error: 'Token de acesso inválido ou expirado' });
     }
 
-    // Check payment status - payment must be approved or anamnese ready
-    const order = db.prepare('SELECT * FROM orders WHERE student_id = ? ORDER BY created_at DESC LIMIT 1').get(student.id);
+    const { data: order } = await supabase
+      .from('orders')
+      .select('*')
+      .eq('student_id', student.id)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
-    // Get or create anamnesis
-    let anamnesis = db.prepare('SELECT * FROM anamneses WHERE student_id = ?').get(student.id);
+    let { data: anamnesis } = await supabase
+      .from('anamneses')
+      .select('*')
+      .eq('student_id', student.id)
+      .maybeSingle();
+
     const now = new Date().toISOString();
-
     if (!anamnesis) {
-      const anamnesisId = uuidv4();
-      db.prepare(`
-        INSERT INTO anamneses (id, student_id, status, current_step, created_at, updated_at)
-        VALUES (?, ?, 'aguardando', 1, ?, ?)
-      `).run(anamnesisId, student.id, now, now);
-      anamnesis = db.prepare('SELECT * FROM anamneses WHERE id = ?').get(anamnesisId);
+      const { data: created, error: createErr } = await supabase
+        .from('anamneses')
+        .insert({
+          id: uuidv4(),
+          student_id: student.id,
+          status: 'aguardando',
+          current_step: 1,
+          created_at: now,
+          updated_at: now,
+        })
+        .select('*')
+        .single();
+      if (createErr) throw createErr;
+      anamnesis = created;
     }
 
-    const answersList = db.prepare('SELECT * FROM anamnesis_answers WHERE anamnesis_id = ?').all(anamnesis.id);
+    const { data: answersList } = await supabase
+      .from('anamnesis_answers')
+      .select('*')
+      .eq('anamnesis_id', anamnesis.id);
+
     const answersMap = {};
-    for (const a of answersList) {
+    for (const a of answersList || []) {
       answersMap[a.question_key] = a.answer_value;
     }
 
-    // Pre-populate header if not answered yet
     if (!answersMap['nome_completo']) answersMap['nome_completo'] = student.name;
     if (!answersMap['email']) answersMap['email'] = student.email;
 
@@ -81,73 +170,69 @@ router.get('/by-token/:token', (req, res) => {
 });
 
 // Save Draft (Auto-save in real-time)
-router.post('/save-draft', (req, res) => {
+router.post('/save-draft', async (req, res) => {
   try {
     const { token, studentId, answers, currentStep } = req.body;
 
     let student = null;
     if (token) {
-      student = db.prepare('SELECT * FROM students WHERE access_token = ?').get(token);
+      const { data } = await supabase.from('students').select('*').eq('access_token', token).maybeSingle();
+      student = data;
     } else if (studentId) {
-      student = db.prepare('SELECT * FROM students WHERE id = ?').get(studentId);
+      const { data } = await supabase.from('students').select('*').eq('id', studentId).maybeSingle();
+      student = data;
     }
 
     if (!student) {
       return res.status(404).json({ error: 'Aluno não identificado' });
     }
 
-    let anamnesis = db.prepare('SELECT * FROM anamneses WHERE student_id = ?').get(student.id);
+    let { data: anamnesis } = await supabase
+      .from('anamneses')
+      .select('*')
+      .eq('student_id', student.id)
+      .maybeSingle();
+
     const now = new Date().toISOString();
 
     if (!anamnesis) {
-      const anamnesisId = uuidv4();
-      db.prepare(`
-        INSERT INTO anamneses (id, student_id, status, current_step, started_at, created_at, updated_at)
-        VALUES (?, ?, 'em_andamento', ?, ?, ?, ?)
-      `).run(anamnesisId, student.id, currentStep || 1, now, now, now);
-      anamnesis = db.prepare('SELECT * FROM anamneses WHERE id = ?').get(anamnesisId);
+      const { data: created, error: createErr } = await supabase
+        .from('anamneses')
+        .insert({
+          id: uuidv4(),
+          student_id: student.id,
+          status: 'em_andamento',
+          current_step: currentStep || 1,
+          started_at: now,
+          created_at: now,
+          updated_at: now,
+        })
+        .select('*')
+        .single();
+      if (createErr) throw createErr;
+      anamnesis = created;
     } else {
       const newStatus = anamnesis.status === 'aguardando' ? 'em_andamento' : anamnesis.status;
       const startedAt = anamnesis.started_at || now;
-      db.prepare(`
-        UPDATE anamneses
-        SET status = ?, current_step = ?, started_at = ?, updated_at = ?
-        WHERE id = ?
-      `).run(newStatus, currentStep || anamnesis.current_step, startedAt, now, anamnesis.id);
+      await supabase
+        .from('anamneses')
+        .update({
+          status: newStatus,
+          current_step: currentStep || anamnesis.current_step,
+          started_at: startedAt,
+          updated_at: now,
+        })
+        .eq('id', anamnesis.id);
     }
 
-    // Update student status to ANAMNESE_EM_ANDAMENTO if it was AGUARDANDO_ANAMNESE
     if (student.status === 'AGUARDANDO_ANAMNESE') {
-      db.prepare(`UPDATE students SET status = 'ANAMNESE_EM_ANDAMENTO', updated_at = ? WHERE id = ?`).run(now, student.id);
+      await supabase
+        .from('students')
+        .update({ status: 'ANAMNESE_EM_ANDAMENTO', updated_at: now })
+        .eq('id', student.id);
     }
 
-    // Upsert answers
-    if (answers && typeof answers === 'object') {
-      const upsertStmt = db.prepare(`
-        INSERT INTO anamnesis_answers (id, anamnesis_id, question_key, question_text, answer_value, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(anamnesis_id, question_key) DO UPDATE SET
-          answer_value = excluded.answer_value,
-          updated_at = excluded.updated_at
-      `);
-
-      const questions = db.prepare('SELECT question_key, question_text FROM anamnesis_questions').all();
-      const questionMap = new Map(questions.map(q => [q.question_key, q.question_text]));
-
-      const upsertTx = db.transaction((ans) => {
-        for (const [key, val] of Object.entries(ans)) {
-          const qText = questionMap.get(key) || key;
-          const valString = typeof val === 'object' ? JSON.stringify(val) : String(val ?? '');
-          upsertStmt.run(uuidv4(), anamnesis.id, key, qText, valString, now, now);
-        }
-      });
-
-      upsertTx(answers);
-    }
-
-    // Sync with Supabase cloud
-    supabaseSync.upsertAnamnesis(anamnesis);
-    supabaseSync.upsertAnamnesisAnswers(anamnesis.id, answers);
+    await upsertAnswersToSupabase(anamnesis.id, answers, now);
 
     return res.json({ success: true, message: 'Progresso salvo com sucesso', updatedAt: now });
   } catch (error) {
@@ -157,104 +242,89 @@ router.post('/save-draft', (req, res) => {
 });
 
 // Submit Completed Anamnesis
-router.post('/submit', (req, res) => {
+router.post('/submit', async (req, res) => {
   try {
     const { token, studentId, answers } = req.body;
 
     let student = null;
     if (token) {
-      student = db.prepare('SELECT * FROM students WHERE access_token = ?').get(token);
+      const { data } = await supabase.from('students').select('*').eq('access_token', token).maybeSingle();
+      student = data;
     } else if (studentId) {
-      student = db.prepare('SELECT * FROM students WHERE id = ?').get(studentId);
+      const { data } = await supabase.from('students').select('*').eq('id', studentId).maybeSingle();
+      student = data;
     }
 
     if (!student) {
       return res.status(404).json({ error: 'Aluno não identificado' });
     }
 
-    let anamnesis = db.prepare('SELECT * FROM anamneses WHERE student_id = ?').get(student.id);
+    let { data: anamnesis } = await supabase
+      .from('anamneses')
+      .select('*')
+      .eq('student_id', student.id)
+      .maybeSingle();
+
     const now = new Date().toISOString();
 
     if (!anamnesis) {
-      const anamnesisId = uuidv4();
-      db.prepare(`
-        INSERT INTO anamneses (id, student_id, status, current_step, started_at, submitted_at, created_at, updated_at)
-        VALUES (?, ?, 'enviada', 5, ?, ?, ?, ?)
-      `).run(anamnesisId, student.id, now, now, now, now);
-      anamnesis = db.prepare('SELECT * FROM anamneses WHERE id = ?').get(anamnesisId);
+      const { data: created, error: createErr } = await supabase
+        .from('anamneses')
+        .insert({
+          id: uuidv4(),
+          student_id: student.id,
+          status: 'enviada',
+          current_step: 5,
+          started_at: now,
+          submitted_at: now,
+          created_at: now,
+          updated_at: now,
+        })
+        .select('*')
+        .single();
+      if (createErr) throw createErr;
+      anamnesis = created;
     } else {
-      db.prepare(`
-        UPDATE anamneses
-        SET status = 'enviada', submitted_at = ?, updated_at = ?
-        WHERE id = ?
-      `).run(now, now, anamnesis.id);
+      await supabase
+        .from('anamneses')
+        .update({ status: 'enviada', submitted_at: now, updated_at: now })
+        .eq('id', anamnesis.id);
     }
 
-    // Save final answers
-    if (answers && typeof answers === 'object') {
-      const upsertStmt = db.prepare(`
-        INSERT INTO anamnesis_answers (id, anamnesis_id, question_key, question_text, answer_value, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(anamnesis_id, question_key) DO UPDATE SET
-          answer_value = excluded.answer_value,
-          updated_at = excluded.updated_at
-      `);
+    await upsertAnswersToSupabase(anamnesis.id, answers, now);
 
-      const questions = db.prepare('SELECT question_key, question_text FROM anamnesis_questions').all();
-      const questionMap = new Map(questions.map(q => [q.question_key, q.question_text]));
+    await supabase
+      .from('students')
+      .update({ status: 'AGUARDANDO_ELABORACAO_PROTOCOLO', updated_at: now })
+      .eq('id', student.id);
 
-      const upsertTx = db.transaction((ans) => {
-        for (const [key, val] of Object.entries(ans)) {
-          const qText = questionMap.get(key) || key;
-          const valString = typeof val === 'object' ? JSON.stringify(val) : String(val ?? '');
-          upsertStmt.run(uuidv4(), anamnesis.id, key, qText, valString, now, now);
-        }
-      });
+    const { data: admin } = await supabase
+      .from('profiles')
+      .select('id')
+      .eq('role', 'gestor')
+      .limit(1)
+      .maybeSingle();
 
-      upsertTx(answers);
-    }
+    await supabase.from('notifications').insert({
+      id: uuidv4(),
+      user_id: admin ? admin.id : null,
+      title: 'Nova Anamnese Enviada! 📋',
+      message: `O aluno ${student.name} concluiu e enviou a sua anamnese. Pronto para análise e elaboração do protocolo.`,
+      type: 'anamnese_submitted',
+      read: false,
+      metadata: { studentId: student.id, anamnesisId: anamnesis.id },
+      created_at: now,
+    });
 
-    // Update student status to AGUARDANDO_ELABORACAO_PROTOCOLO
-    db.prepare(`
-      UPDATE students 
-      SET status = 'AGUARDANDO_ELABORACAO_PROTOCOLO', updated_at = ? 
-      WHERE id = ?
-    `).run(now, student.id);
-
-    // Notify personal trainer / Gestor
-    const admin = db.prepare("SELECT id FROM profiles WHERE role = 'gestor' LIMIT 1").get();
-    const notifId = uuidv4();
-    db.prepare(`
-      INSERT INTO notifications (id, user_id, title, message, type, read, metadata, created_at)
-      VALUES (?, ?, ?, ?, 'anamnese_submitted', 0, ?, ?)
-    `).run(
-      notifId,
-      admin ? admin.id : null,
-      'Nova Anamnese Enviada! 📋',
-      `O aluno ${student.name} concluiu e enviou a sua anamnese. Pronto para análise e elaboração do protocolo.`,
-      JSON.stringify({ studentId: student.id, anamnesisId: anamnesis.id }),
-      now
-    );
-
-    // Log action
-    const auditId = uuidv4();
-    db.prepare(`
-      INSERT INTO audit_logs (id, user_id, action, target_type, target_id, details, created_at)
-      VALUES (?, ?, 'ANAMNESIS_SUBMITTED', 'student', ?, ?, ?)
-    `).run(
-      auditId,
-      student.user_id || 'student',
-      student.id,
-      JSON.stringify({ submitted_at: now }),
-      now
-    );
-
-    // Sync with Supabase cloud
-    supabaseSync.upsertAnamnesis(db.prepare('SELECT * FROM anamneses WHERE id = ?').get(anamnesis.id));
-    supabaseSync.upsertStudent(db.prepare('SELECT * FROM students WHERE id = ?').get(student.id));
-    if (answers) {
-      supabaseSync.upsertAnamnesisAnswers(anamnesis.id, answers);
-    }
+    await supabase.from('audit_logs').insert({
+      id: uuidv4(),
+      user_id: student.user_id || null,
+      action: 'ANAMNESIS_SUBMITTED',
+      target_type: 'student',
+      target_id: String(student.id),
+      details: { submitted_at: now },
+      created_at: now,
+    });
 
     return res.json({
       success: true,
@@ -269,31 +339,47 @@ router.post('/submit', (req, res) => {
 });
 
 // Admin: Get All Anamneses with filters
-router.get('/admin/all', authenticateToken, requireGestor, (req, res) => {
+router.get('/admin/all', authenticateToken, requireGestor, async (req, res) => {
   try {
     const { status } = req.query;
-    let query = `
-      SELECT a.*, s.name as student_name, s.email as student_email, s.phone as student_phone, s.status as student_status
-      FROM anamneses a
-      JOIN students s ON a.student_id = s.id
-    `;
-    const params = [];
+    let query = supabase
+      .from('anamneses')
+      .select('*, students(name, email, phone, status)')
+      .order('updated_at', { ascending: false });
 
     if (status && status !== 'todos') {
-      query += ` WHERE a.status = ?`;
-      params.push(status);
+      query = query.eq('status', status);
     }
 
-    query += ` ORDER BY a.updated_at DESC`;
+    const { data: anamneses, error } = await query;
+    if (error) throw error;
 
-    const anamneses = db.prepare(query).all(...params);
+    const list = anamneses || [];
+    const ids = list.map((a) => a.id);
+    const countsMap = new Map();
 
-    // Count answers per anamnesis
-    const formatted = anamneses.map(item => {
-      const totalAnswers = db.prepare('SELECT COUNT(*) as count FROM anamnesis_answers WHERE anamnesis_id = ? AND answer_value IS NOT NULL AND answer_value != ""').get(item.id).count;
+    if (ids.length > 0) {
+      const { data: answerRows } = await supabase
+        .from('anamnesis_answers')
+        .select('anamnesis_id, answer_value')
+        .in('anamnesis_id', ids);
+
+      for (const row of answerRows || []) {
+        if (row.answer_value !== null && row.answer_value !== '') {
+          countsMap.set(row.anamnesis_id, (countsMap.get(row.anamnesis_id) || 0) + 1);
+        }
+      }
+    }
+
+    const formatted = list.map((item) => {
+      const { students: st, ...rest } = item;
       return {
-        ...item,
-        answeredCount: totalAnswers,
+        ...rest,
+        student_name: st?.name || '',
+        student_email: st?.email || '',
+        student_phone: st?.phone || '',
+        student_status: st?.status || '',
+        answeredCount: countsMap.get(item.id) || 0,
       };
     });
 
@@ -305,25 +391,58 @@ router.get('/admin/all', authenticateToken, requireGestor, (req, res) => {
 });
 
 // Admin: Get single student's complete anamnesis with answers
-router.get('/admin/student/:studentId', authenticateToken, requireGestor, (req, res) => {
+router.get('/admin/student/:studentId', authenticateToken, requireGestor, async (req, res) => {
   try {
     const { studentId } = req.params;
-    const student = db.prepare('SELECT * FROM students WHERE id = ?').get(studentId);
+    const { data: student, error: studentErr } = await supabase
+      .from('students')
+      .select('*')
+      .eq('id', studentId)
+      .maybeSingle();
+
+    if (studentErr) throw studentErr;
     if (!student) {
       return res.status(404).json({ error: 'Aluno não encontrado' });
     }
 
-    const anamnesis = db.prepare('SELECT * FROM anamneses WHERE student_id = ?').get(studentId);
+    const { data: anamnesis, error: anamErr } = await supabase
+      .from('anamneses')
+      .select('*')
+      .eq('student_id', studentId)
+      .maybeSingle();
+
+    if (anamErr) throw anamErr;
     if (!anamnesis) {
       return res.status(404).json({ error: 'Anamnese não encontrada para este aluno' });
     }
 
-    const answers = db.prepare(`
-      SELECT q.step, q.order_index, q.question_number, q.question_text, q.description, q.type, a.question_key, a.answer_value, a.updated_at
-      FROM anamnesis_questions q
-      LEFT JOIN anamnesis_answers a ON q.question_key = a.question_key AND a.anamnesis_id = ?
-      ORDER BY q.step ASC, q.order_index ASC
-    `).all(anamnesis.id);
+    const [{ data: questions }, { data: answersRows }] = await Promise.all([
+      supabase
+        .from('anamnesis_questions')
+        .select('*')
+        .order('step', { ascending: true })
+        .order('order_index', { ascending: true }),
+      supabase
+        .from('anamnesis_answers')
+        .select('question_key, answer_value, updated_at')
+        .eq('anamnesis_id', anamnesis.id),
+    ]);
+
+    const answerByKey = new Map((answersRows || []).map((a) => [a.question_key, a]));
+    const answers = (questions || []).map((q) => {
+      const ans = answerByKey.get(q.question_key);
+      return {
+        step: q.step,
+        order_index: q.order_index,
+        question_number: q.question_number,
+        question_text: q.question_text,
+        description: q.description,
+        type: q.type,
+        question_key: q.question_key,
+        answer_value: ans ? ans.answer_value : null,
+        updated_at: ans ? ans.updated_at : null,
+      };
+    });
 
     return res.json({
       student,
@@ -336,14 +455,19 @@ router.get('/admin/student/:studentId', authenticateToken, requireGestor, (req, 
   }
 });
 
-// Admin: Update Anamnesis status (e.g. em_analise)
-router.put('/admin/status/:anamnesisId', authenticateToken, requireGestor, (req, res) => {
+// Admin: Update Anamnesis status
+router.put('/admin/status/:anamnesisId', authenticateToken, requireGestor, async (req, res) => {
   try {
     const { anamnesisId } = req.params;
     const { status } = req.body;
     const now = new Date().toISOString();
 
-    db.prepare('UPDATE anamneses SET status = ?, updated_at = ? WHERE id = ?').run(status, now, anamnesisId);
+    const { error } = await supabase
+      .from('anamneses')
+      .update({ status, updated_at: now })
+      .eq('id', anamnesisId);
+
+    if (error) throw error;
 
     return res.json({ success: true, message: 'Status da anamnese atualizado' });
   } catch (error) {

@@ -1,41 +1,62 @@
 import express from 'express';
 import { v4 as uuidv4 } from 'uuid';
-import db from '../db/database.js';
+import supabase from '../db/supabaseClient.js';
 import { authenticateToken, requireGestor } from '../middleware/authMiddleware.js';
-import supabaseSync from '../services/supabaseSyncService.js';
 
 const router = express.Router();
 
 // Admin: Get all protocols grouped or filtered
-router.get('/admin/all', authenticateToken, requireGestor, (req, res) => {
+router.get('/admin/all', authenticateToken, requireGestor, async (req, res) => {
   try {
     const { status } = req.query;
-    let query = `
-      SELECT p.*, s.name as student_name, s.email as student_email, s.phone as student_phone, 
-             s.mfitt_link as student_mfitt_link, s.status as student_status, s.access_token
-      FROM protocols p
-      JOIN students s ON p.student_id = s.id
-    `;
-    const params = [];
+    let query = supabase
+      .from('protocols')
+      .select('*, students(name, email, phone, mfitt_link, status, access_token)')
+      .order('updated_at', { ascending: false });
 
     if (status && status !== 'todos') {
-      query += ` WHERE p.status = ?`;
-      params.push(status);
+      query = query.eq('status', status);
     }
 
-    query += ` ORDER BY p.updated_at DESC`;
+    const [{ data: protocolsRaw, error: pErr }, { data: waitingRaw, error: wErr }] = await Promise.all([
+      query,
+      supabase
+        .from('students')
+        .select('id, name, email, phone, status, created_at, access_token, anamneses(submitted_at)')
+        .in('status', ['AGUARDANDO_ELABORACAO_PROTOCOLO', 'ANAMNESE_ENVIADA', 'PROTOCOLO_EM_ELABORACAO']),
+    ]);
 
-    const protocols = db.prepare(query).all(...params);
+    if (pErr) throw pErr;
+    if (wErr) throw wErr;
 
-    // Also get students that are waiting for a protocol (status = AGUARDANDO_ELABORACAO_PROTOCOLO or ANAMNESE_ENVIADA) without a published protocol
-    const waitingStudents = db.prepare(`
-      SELECT s.id, s.name, s.email, s.phone, s.status, s.created_at, s.access_token,
-             a.submitted_at as anamnesis_date
-      FROM students s
-      LEFT JOIN anamneses a ON s.id = a.student_id
-      WHERE s.status IN ('AGUARDANDO_ELABORACAO_PROTOCOLO', 'ANAMNESE_ENVIADA', 'PROTOCOLO_EM_ELABORACAO')
-      ORDER BY a.submitted_at DESC
-    `).all();
+    const protocols = (protocolsRaw || []).map((p) => {
+      const { students: st, ...rest } = p;
+      return {
+        ...rest,
+        student_name: st?.name || '',
+        student_email: st?.email || '',
+        student_phone: st?.phone || '',
+        student_mfitt_link: st?.mfitt_link || null,
+        student_status: st?.status || '',
+        access_token: st?.access_token || '',
+      };
+    });
+
+    const waitingStudents = (waitingRaw || [])
+      .map((s) => {
+        const anamList = Array.isArray(s.anamneses) ? s.anamneses : s.anamneses ? [s.anamneses] : [];
+        return {
+          id: s.id,
+          name: s.name,
+          email: s.email,
+          phone: s.phone,
+          status: s.status,
+          created_at: s.created_at,
+          access_token: s.access_token,
+          anamnesis_date: anamList[0]?.submitted_at || null,
+        };
+      })
+      .sort((a, b) => new Date(b.anamnesis_date || 0) - new Date(a.anamnesis_date || 0));
 
     return res.json({
       protocols,
@@ -48,7 +69,7 @@ router.get('/admin/all', authenticateToken, requireGestor, (req, res) => {
 });
 
 // Admin: Save Protocol (Draft or Publish)
-router.post('/admin/save', authenticateToken, requireGestor, (req, res) => {
+router.post('/admin/save', authenticateToken, requireGestor, async (req, res) => {
   try {
     const {
       id,
@@ -61,14 +82,20 @@ router.post('/admin/save', authenticateToken, requireGestor, (req, res) => {
       endDate,
       complementFiles,
       mfittLink,
-      status = 'draft', // 'draft' | 'published'
+      status = 'draft',
     } = req.body;
 
     if (!studentId || !name) {
       return res.status(400).json({ error: 'Identificação do aluno e nome do protocolo são obrigatórios' });
     }
 
-    const student = db.prepare('SELECT * FROM students WHERE id = ?').get(studentId);
+    const { data: student, error: studentErr } = await supabase
+      .from('students')
+      .select('*')
+      .eq('id', studentId)
+      .maybeSingle();
+
+    if (studentErr) throw studentErr;
     if (!student) {
       return res.status(404).json({ error: 'Aluno não encontrado' });
     }
@@ -76,122 +103,113 @@ router.post('/admin/save', authenticateToken, requireGestor, (req, res) => {
     const now = new Date().toISOString();
     let protocolId = id;
 
-    // Update MFITT link on student record
     if (mfittLink !== undefined) {
-      db.prepare('UPDATE students SET mfitt_link = ?, updated_at = ? WHERE id = ?').run(
-        mfittLink ? mfittLink.trim() : null,
-        now,
-        studentId
-      );
+      await supabase
+        .from('students')
+        .update({ mfitt_link: mfittLink ? mfittLink.trim() : null, updated_at: now })
+        .eq('id', studentId);
     }
 
+    const normalizedStart = startDate && String(startDate).trim() !== '' ? startDate : null;
+    const normalizedEnd = endDate && String(endDate).trim() !== '' ? endDate : null;
+    let savedProtocol = null;
+
     if (protocolId) {
-      // Update existing
-      const existing = db.prepare('SELECT * FROM protocols WHERE id = ?').get(protocolId);
+      const { data: existing } = await supabase
+        .from('protocols')
+        .select('*')
+        .eq('id', protocolId)
+        .maybeSingle();
+
       if (!existing) {
         return res.status(404).json({ error: 'Protocolo não encontrado' });
       }
 
       const publishedAt = status === 'published' ? (existing.published_at || now) : null;
 
-      db.prepare(`
-        UPDATE protocols
-        SET name = ?, description = ?, orientations = ?, recommendations = ?,
-            start_date = ?, end_date = ?, complement_files = ?, status = ?,
-            published_at = ?, updated_at = ?
-        WHERE id = ?
-      `).run(
-        name.trim(),
-        description || '',
-        orientations || '',
-        recommendations || '',
-        startDate || null,
-        endDate || null,
-        complementFiles || null,
-        status,
-        publishedAt,
-        now,
-        protocolId
-      );
+      const { data: updated, error: updateErr } = await supabase
+        .from('protocols')
+        .update({
+          name: name.trim(),
+          description: description || '',
+          orientations: orientations || '',
+          recommendations: recommendations || '',
+          start_date: normalizedStart,
+          end_date: normalizedEnd,
+          complement_files: complementFiles || null,
+          status,
+          published_at: publishedAt,
+          updated_at: now,
+        })
+        .eq('id', protocolId)
+        .select('*')
+        .single();
+
+      if (updateErr) throw updateErr;
+      savedProtocol = updated;
     } else {
-      // Create new protocol
       protocolId = uuidv4();
       const publishedAt = status === 'published' ? now : null;
 
-      db.prepare(`
-        INSERT INTO protocols (
-          id, student_id, name, description, orientations, recommendations,
-          start_date, end_date, complement_files, status, published_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        protocolId,
-        studentId,
-        name.trim(),
-        description || '',
-        orientations || '',
-        recommendations || '',
-        startDate || null,
-        endDate || null,
-        complementFiles || null,
-        status,
-        publishedAt,
-        now,
-        now
-      );
+      const { data: inserted, error: insertErr } = await supabase
+        .from('protocols')
+        .insert({
+          id: protocolId,
+          student_id: studentId,
+          name: name.trim(),
+          description: description || '',
+          orientations: orientations || '',
+          recommendations: recommendations || '',
+          start_date: normalizedStart,
+          end_date: normalizedEnd,
+          complement_files: complementFiles || null,
+          status,
+          published_at: publishedAt,
+          created_at: now,
+          updated_at: now,
+        })
+        .select('*')
+        .single();
+
+      if (insertErr) throw insertErr;
+      savedProtocol = inserted;
     }
 
-    // If publishing, update student status to PROTOCOLO_PUBLICADO / CONSULTORIA_ATIVA
     if (status === 'published') {
-      db.prepare(`
-        UPDATE students
-        SET status = 'CONSULTORIA_ATIVA', updated_at = ?
-        WHERE id = ?
-      `).run(now, studentId);
+      await supabase
+        .from('students')
+        .update({ status: 'CONSULTORIA_ATIVA', updated_at: now })
+        .eq('id', studentId);
 
-      // Create notification for student (if user profile exists)
       if (student.user_id) {
-        const notifId = uuidv4();
-        db.prepare(`
-          INSERT INTO notifications (id, user_id, title, message, type, read, metadata, created_at)
-          VALUES (?, ?, ?, ?, 'protocol_ready', 0, ?, ?)
-        `).run(
-          notifId,
-          student.user_id,
-          'Seu Protocolo foi Publicado! 💪',
-          `O personal Rodrigo Freitas publicou o seu protocolo personalizado "${name}". Acesse a plataforma e confira suas orientações e o treino no MFITT!`,
-          JSON.stringify({ protocolId, studentId }),
-          now
-        );
+        await supabase.from('notifications').insert({
+          id: uuidv4(),
+          user_id: student.user_id,
+          title: 'Seu Protocolo foi Publicado! 💪',
+          message: `O personal Rodrigo Freitas publicou o seu protocolo personalizado "${name}". Acesse a plataforma e confira suas orientações e o treino no MFITT!`,
+          type: 'protocol_ready',
+          read: false,
+          metadata: { protocolId, studentId },
+          created_at: now,
+        });
       }
 
-      // Log audit
-      const auditId = uuidv4();
-      db.prepare(`
-        INSERT INTO audit_logs (id, user_id, action, target_type, target_id, details, created_at)
-        VALUES (?, ?, 'PROTOCOL_PUBLISHED', 'student', ?, ?, ?)
-      `).run(
-        auditId,
-        req.user.id,
-        studentId,
-        JSON.stringify({ protocolId, name, mfittLink }),
-        now
-      );
+      await supabase.from('audit_logs').insert({
+        id: uuidv4(),
+        user_id: req.user.id,
+        action: 'PROTOCOL_PUBLISHED',
+        target_type: 'student',
+        target_id: String(studentId),
+        details: { protocolId, name, mfittLink },
+        created_at: now,
+      });
     } else {
-      // If saving draft, set student status to PROTOCOLO_EM_ELABORACAO
-      db.prepare(`
-        UPDATE students
-        SET status = 'PROTOCOLO_EM_ELABORACAO', updated_at = ?
-        WHERE id = ? AND status = 'AGUARDANDO_ELABORACAO_PROTOCOLO'
-      `).run(now, studentId);
+      await supabase
+        .from('students')
+        .update({ status: 'PROTOCOLO_EM_ELABORACAO', updated_at: now })
+        .eq('id', studentId)
+        .eq('status', 'AGUARDANDO_ELABORACAO_PROTOCOLO');
     }
-
-    const savedProtocol = db.prepare('SELECT * FROM protocols WHERE id = ?').get(protocolId);
-
-    // Sync with Supabase cloud
-    if (savedProtocol) {
-      supabaseSync.upsertProtocol(savedProtocol);
-    }
-    supabaseSync.upsertStudent(db.prepare('SELECT * FROM students WHERE id = ?').get(studentId));
 
     return res.json({
       success: true,
@@ -205,25 +223,32 @@ router.post('/admin/save', authenticateToken, requireGestor, (req, res) => {
 });
 
 // Student: Get my published protocol and MFITT link
-router.get('/my-protocol', authenticateToken, (req, res) => {
+router.get('/my-protocol', authenticateToken, async (req, res) => {
   try {
-    let student = null;
-    if (req.user.role === 'aluno') {
-      student = db.prepare('SELECT * FROM students WHERE user_id = ? OR email = ?').get(req.user.id, req.user.email);
-    } else {
+    if (req.user.role !== 'aluno') {
       return res.status(400).json({ error: 'Endpoint exclusivo para alunos' });
     }
 
+    const { data: student, error: studentErr } = await supabase
+      .from('students')
+      .select('*')
+      .or(`user_id.eq.${req.user.id},email.eq.${req.user.email}`)
+      .limit(1)
+      .maybeSingle();
+
+    if (studentErr) throw studentErr;
     if (!student) {
       return res.status(404).json({ error: 'Cadastro de aluno não localizado' });
     }
 
-    // Get latest published protocol
-    const protocol = db.prepare(`
-      SELECT * FROM protocols 
-      WHERE student_id = ? AND status = 'published'
-      ORDER BY published_at DESC LIMIT 1
-    `).get(student.id);
+    const { data: protocol } = await supabase
+      .from('protocols')
+      .select('*')
+      .eq('student_id', student.id)
+      .eq('status', 'published')
+      .order('published_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
     return res.json({
       student: {
@@ -233,7 +258,7 @@ router.get('/my-protocol', authenticateToken, (req, res) => {
         status: student.status,
         mfittLink: student.mfitt_link,
       },
-      protocol,
+      protocol: protocol || null,
     });
   } catch (error) {
     console.error('[GET MY PROTOCOL ERROR]', error);
@@ -242,11 +267,17 @@ router.get('/my-protocol', authenticateToken, (req, res) => {
 });
 
 // Admin: Get protocols for a specific student
-router.get('/admin/student/:studentId', authenticateToken, requireGestor, (req, res) => {
+router.get('/admin/student/:studentId', authenticateToken, requireGestor, async (req, res) => {
   try {
     const { studentId } = req.params;
-    const protocols = db.prepare('SELECT * FROM protocols WHERE student_id = ? ORDER BY created_at DESC').all(studentId);
-    return res.json({ protocols });
+    const { data: protocols, error } = await supabase
+      .from('protocols')
+      .select('*')
+      .eq('student_id', studentId)
+      .order('created_at', { ascending: false });
+
+    if (error) throw error;
+    return res.json({ protocols: protocols || [] });
   } catch (error) {
     console.error('[ADMIN GET STUDENT PROTOCOLS ERROR]', error);
     return res.status(500).json({ error: 'Erro ao carregar protocolos do aluno' });

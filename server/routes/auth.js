@@ -1,15 +1,17 @@
 import express from 'express';
-import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { v4 as uuidv4 } from 'uuid';
-import db from '../db/database.js';
+import supabase, { formatStudentRow } from '../db/supabaseClient.js';
 import { authenticateToken } from '../middleware/authMiddleware.js';
+import {
+  ensureSupabaseAuthUser,
+  verifyPasswordWithSupabase,
+} from '../services/supabaseAuthHelper.js';
 
 const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'rodrigo_freitas_alivia_dor_fitness_secret_2026_jwt_token';
 
 // Login (Gestor or Aluno)
-router.post('/login', (req, res) => {
+router.post('/login', async (req, res) => {
   try {
     const { email, password, targetRole } = req.body;
 
@@ -17,46 +19,101 @@ router.post('/login', (req, res) => {
       return res.status(400).json({ error: 'E-mail e senha são obrigatórios' });
     }
 
-    const user = db.prepare('SELECT * FROM profiles WHERE email = ?').get(email.toLowerCase().trim());
-    if (!user) {
+    const cleanEmail = email.toLowerCase().trim();
+    let authUser = await verifyPasswordWithSupabase(cleanEmail, password);
+
+    // Bootstrap initial admin from environment variables if not yet created in Supabase Auth
+    const configuredAdminEmail = (process.env.ADMIN_EMAIL || '').toLowerCase().trim();
+    const configuredAdminPass = process.env.ADMIN_INITIAL_PASSWORD || '';
+    const configuredAdminName = process.env.ADMIN_NAME || 'Rodrigo Freitas';
+
+    if (
+      !authUser &&
+      targetRole === 'gestor' &&
+      configuredAdminEmail &&
+      configuredAdminPass &&
+      cleanEmail === configuredAdminEmail &&
+      password === configuredAdminPass
+    ) {
+      const { data: existingAdminProfile } = await supabase
+        .from('profiles')
+        .select('id')
+        .eq('email', cleanEmail)
+        .maybeSingle();
+
+      if (!existingAdminProfile) {
+        await ensureSupabaseAuthUser({
+          email: cleanEmail,
+          password,
+          name: configuredAdminName,
+          role: 'gestor',
+        });
+        authUser = await verifyPasswordWithSupabase(cleanEmail, password);
+      }
+    }
+
+    if (!authUser) {
       return res.status(401).json({ error: 'Credenciais inválidas' });
     }
 
-    // Role restriction check based on login origin
-    if (targetRole === 'aluno' && user.role !== 'aluno') {
-      return res.status(403).json({ 
-        error: 'Acesso negado: Este portal é exclusivo para alunos da consultoria. O acesso administrativo deve ser realizado pela rota privada.' 
+    let { data: profile } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', authUser.id)
+      .maybeSingle();
+
+    if (!profile) {
+      const fallbackRole =
+        configuredAdminEmail && cleanEmail === configuredAdminEmail
+          ? 'gestor'
+          : authUser.user_metadata?.role || 'aluno';
+      const { data: createdProfile, error: upsertErr } = await supabase
+        .from('profiles')
+        .upsert({
+          id: authUser.id,
+          name: authUser.user_metadata?.name || cleanEmail.split('@')[0],
+          email: cleanEmail,
+          role: fallbackRole,
+          phone: authUser.user_metadata?.phone || null,
+          updated_at: new Date().toISOString(),
+        })
+        .select('*')
+        .single();
+      if (upsertErr) throw upsertErr;
+      profile = createdProfile;
+    }
+
+    if (targetRole === 'aluno' && profile.role !== 'aluno') {
+      return res.status(403).json({
+        error: 'Acesso negado: Este portal é exclusivo para alunos da consultoria. O acesso administrativo deve ser realizado pela rota privada.',
       });
     }
 
-    if (targetRole === 'gestor' && user.role !== 'gestor') {
-      return res.status(403).json({ 
-        error: 'Acesso negado: Esta rota é restrita exclusivamente ao administrador/gestor da plataforma.' 
+    if (targetRole === 'gestor' && profile.role !== 'gestor') {
+      return res.status(403).json({
+        error: 'Acesso negado: Esta rota é restrita exclusivamente ao administrador/gestor da plataforma.',
       });
     }
 
-    if (!user.password_hash) {
-      return res.status(401).json({ 
-        error: 'Sua conta ainda não possui senha cadastrada. Utilize o link enviado ao seu e-mail para ativar seu acesso.' 
-      });
-    }
-
-    const isMatch = bcrypt.compareSync(password, user.password_hash);
-    if (!isMatch) {
-      return res.status(401).json({ error: 'Credenciais inválidas' });
-    }
-
-    // Check student status if role is aluno
     let student = null;
-    if (user.role === 'aluno') {
-      student = db.prepare('SELECT * FROM students WHERE user_id = ? OR email = ?').get(user.id, user.email);
+    if (profile.role === 'aluno') {
+      const { data: studentRow } = await supabase
+        .from('students')
+        .select('*')
+        .or(`user_id.eq.${profile.id},email.eq.${cleanEmail}`)
+        .limit(1)
+        .maybeSingle();
+
+      student = formatStudentRow(studentRow);
       if (student && student.access_active === 0) {
-        return res.status(403).json({ error: 'Seu acesso à consultoria está temporariamente suspenso. Entre em contato com o suporte.' });
+        return res.status(403).json({
+          error: 'Seu acesso à consultoria está temporariamente suspenso. Entre em contato com o suporte.',
+        });
       }
     }
 
     const token = jwt.sign(
-      { id: user.id, email: user.email, role: user.role },
+      { id: profile.id, email: profile.email, role: profile.role },
       JWT_SECRET,
       { expiresIn: '7d' }
     );
@@ -64,11 +121,11 @@ router.post('/login', (req, res) => {
     return res.json({
       token,
       user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        phone: user.phone,
+        id: profile.id,
+        name: profile.name,
+        email: profile.email,
+        role: profile.role,
+        phone: profile.phone,
         studentId: student ? student.id : null,
       },
     });
@@ -79,11 +136,17 @@ router.post('/login', (req, res) => {
 });
 
 // Current User Profile
-router.get('/me', authenticateToken, (req, res) => {
+router.get('/me', authenticateToken, async (req, res) => {
   try {
     let student = null;
     if (req.user.role === 'aluno') {
-      student = db.prepare('SELECT * FROM students WHERE user_id = ? OR email = ?').get(req.user.id, req.user.email);
+      const { data: studentRow } = await supabase
+        .from('students')
+        .select('*')
+        .or(`user_id.eq.${req.user.id},email.eq.${req.user.email}`)
+        .limit(1)
+        .maybeSingle();
+      student = formatStudentRow(studentRow);
     }
 
     return res.json({
@@ -97,16 +160,19 @@ router.get('/me', authenticateToken, (req, res) => {
 });
 
 // Verify Access Token for Student (used for direct Anamnese access & password setting)
-router.get('/verify-access-token/:token', (req, res) => {
+router.get('/verify-access-token/:token', async (req, res) => {
   try {
     const { token } = req.params;
-    const student = db.prepare('SELECT * FROM students WHERE access_token = ?').get(token);
+    const { data: student, error } = await supabase
+      .from('students')
+      .select('*')
+      .eq('access_token', token)
+      .maybeSingle();
 
+    if (error) throw error;
     if (!student) {
       return res.status(404).json({ error: 'Token de acesso não encontrado ou expirado' });
     }
-
-    const user = student.user_id ? db.prepare('SELECT id, has_password FROM (SELECT id, (password_hash IS NOT NULL) as has_password FROM profiles WHERE id = ?)').get(student.user_id) : null;
 
     return res.json({
       student: {
@@ -117,7 +183,7 @@ router.get('/verify-access-token/:token', (req, res) => {
         cpf: student.cpf,
         status: student.status,
       },
-      hasAccount: !!(user && user.has_password),
+      hasAccount: Boolean(student.user_id),
     });
   } catch (error) {
     console.error('[VERIFY ACCESS TOKEN ERROR]', error);
@@ -126,7 +192,7 @@ router.get('/verify-access-token/:token', (req, res) => {
 });
 
 // Set Password / Activate Account for Student
-router.post('/setup-password', (req, res) => {
+router.post('/setup-password', async (req, res) => {
   try {
     const { accessToken, password } = req.body;
 
@@ -138,37 +204,32 @@ router.post('/setup-password', (req, res) => {
       return res.status(400).json({ error: 'A senha deve conter no mínimo 6 caracteres' });
     }
 
-    const student = db.prepare('SELECT * FROM students WHERE access_token = ?').get(accessToken);
+    const { data: student, error } = await supabase
+      .from('students')
+      .select('*')
+      .eq('access_token', accessToken)
+      .maybeSingle();
+
+    if (error) throw error;
     if (!student) {
       return res.status(404).json({ error: 'Token de acesso inválido' });
     }
 
-    const salt = bcrypt.genSaltSync(10);
-    const hash = bcrypt.hashSync(password, salt);
+    const profile = await ensureSupabaseAuthUser({
+      email: student.email,
+      password,
+      name: student.name,
+      role: 'aluno',
+      phone: student.phone,
+      cpf: student.cpf,
+    });
+
     const now = new Date().toISOString();
+    await supabase
+      .from('students')
+      .update({ user_id: profile.id, updated_at: now })
+      .eq('id', student.id);
 
-    let profile = db.prepare('SELECT * FROM profiles WHERE email = ?').get(student.email.toLowerCase().trim());
-
-    if (profile) {
-      db.prepare(`
-        UPDATE profiles 
-        SET password_hash = ?, name = ?, phone = ?, cpf = ?, updated_at = ?
-        WHERE id = ?
-      `).run(hash, student.name, student.phone, student.cpf, now, profile.id);
-    } else {
-      const profileId = uuidv4();
-      db.prepare(`
-        INSERT INTO profiles (id, name, email, password_hash, role, phone, cpf, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 'aluno', ?, ?, ?, ?)
-      `).run(profileId, student.name, student.email.toLowerCase().trim(), hash, student.phone, student.cpf, now, now);
-
-      profile = { id: profileId, name: student.name, email: student.email, role: 'aluno' };
-    }
-
-    // Link student to profile
-    db.prepare('UPDATE students SET user_id = ?, updated_at = ? WHERE id = ?').run(profile.id, now, student.id);
-
-    // Generate JWT
     const token = jwt.sign(
       { id: profile.id, email: student.email, role: 'aluno' },
       JWT_SECRET,

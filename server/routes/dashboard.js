@@ -1,52 +1,81 @@
 import express from 'express';
-import db from '../db/database.js';
+import supabase from '../db/supabaseClient.js';
 import { authenticateToken, requireGestor } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
 
-router.get('/stats', authenticateToken, requireGestor, (req, res) => {
+router.get('/stats', authenticateToken, requireGestor, async (req, res) => {
   try {
-    const totalStudents = db.prepare('SELECT COUNT(*) as count FROM students').get().count;
-    const activeStudents = db.prepare("SELECT COUNT(*) as count FROM students WHERE status = 'CONSULTORIA_ATIVA'").get().count;
-    const waitingAnamnesis = db.prepare("SELECT COUNT(*) as count FROM students WHERE status IN ('AGUARDANDO_ANAMNESE', 'ANAMNESE_EM_ANDAMENTO')").get().count;
-    const receivedAnamnesis = db.prepare("SELECT COUNT(*) as count FROM anamneses WHERE status = 'enviada'").get().count;
-    const waitingProtocol = db.prepare("SELECT COUNT(*) as count FROM students WHERE status IN ('AGUARDANDO_ELABORACAO_PROTOCOLO', 'ANAMNESE_ENVIADA', 'PROTOCOLO_EM_ELABORACAO')").get().count;
-    const publishedProtocols = db.prepare("SELECT COUNT(*) as count FROM protocols WHERE status = 'published'").get().count;
+    const [
+      { count: totalStudents },
+      { count: activeStudents },
+      { count: waitingAnamnesis },
+      { count: receivedAnamnesis },
+      { count: waitingProtocol },
+      { count: publishedProtocols },
+      { data: approvedPayments },
+      { count: pendingOrdersCount },
+      { data: recentOrdersRaw },
+      { data: pendingStudentsRaw },
+    ] = await Promise.all([
+      supabase.from('students').select('id', { count: 'exact', head: true }),
+      supabase.from('students').select('id', { count: 'exact', head: true }).eq('status', 'CONSULTORIA_ATIVA'),
+      supabase.from('students').select('id', { count: 'exact', head: true }).in('status', ['AGUARDANDO_ANAMNESE', 'ANAMNESE_EM_ANDAMENTO']),
+      supabase.from('anamneses').select('id', { count: 'exact', head: true }).eq('status', 'enviada'),
+      supabase.from('students').select('id', { count: 'exact', head: true }).in('status', ['AGUARDANDO_ELABORACAO_PROTOCOLO', 'ANAMNESE_ENVIADA', 'PROTOCOLO_EM_ELABORACAO']),
+      supabase.from('protocols').select('id', { count: 'exact', head: true }).eq('status', 'published'),
+      supabase.from('payments').select('amount').eq('status', 'approved'),
+      supabase.from('orders').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
+      supabase
+        .from('orders')
+        .select('id, plan_name, amount, status, created_at, students(name, email)')
+        .order('created_at', { ascending: false })
+        .limit(6),
+      supabase
+        .from('students')
+        .select('id, name, email, status, updated_at, anamneses(submitted_at)')
+        .in('status', ['AGUARDANDO_ELABORACAO_PROTOCOLO', 'ANAMNESE_ENVIADA', 'PROTOCOLO_EM_ELABORACAO'])
+        .order('updated_at', { ascending: true })
+        .limit(5),
+    ]);
 
-    const totalRevenue = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM payments WHERE status = 'approved'").get().total;
-    const approvedPaymentsCount = db.prepare("SELECT COUNT(*) as count FROM payments WHERE status = 'approved'").get().count;
-    const pendingOrdersCount = db.prepare("SELECT COUNT(*) as count FROM orders WHERE status = 'pending'").get().count;
+    const approvedList = approvedPayments || [];
+    const totalRevenue = approvedList.reduce((acc, p) => acc + Number(p.amount || 0), 0);
+    const approvedPaymentsCount = approvedList.length;
 
-    // Recent Activity / Orders
-    const recentOrders = db.prepare(`
-      SELECT o.id, o.plan_name, o.amount, o.status, o.created_at, s.name as student_name, s.email as student_email
-      FROM orders o
-      JOIN students s ON o.student_id = s.id
-      ORDER BY o.created_at DESC
-      LIMIT 6
-    `).all();
+    const recentOrders = (recentOrdersRaw || []).map((o) => ({
+      id: o.id,
+      plan_name: o.plan_name,
+      amount: o.amount,
+      status: o.status,
+      created_at: o.created_at,
+      student_name: o.students?.name || '',
+      student_email: o.students?.email || '',
+    }));
 
-    // Urgent pending action items for the trainer
-    const pendingActions = db.prepare(`
-      SELECT s.id, s.name, s.email, s.status, s.updated_at, a.submitted_at
-      FROM students s
-      LEFT JOIN anamneses a ON s.id = a.student_id
-      WHERE s.status IN ('AGUARDANDO_ELABORACAO_PROTOCOLO', 'ANAMNESE_ENVIADA', 'PROTOCOLO_EM_ELABORACAO')
-      ORDER BY s.updated_at ASC
-      LIMIT 5
-    `).all();
+    const pendingActions = (pendingStudentsRaw || []).map((s) => {
+      const anamList = Array.isArray(s.anamneses) ? s.anamneses : s.anamneses ? [s.anamneses] : [];
+      return {
+        id: s.id,
+        name: s.name,
+        email: s.email,
+        status: s.status,
+        updated_at: s.updated_at,
+        submitted_at: anamList[0]?.submitted_at || null,
+      };
+    });
 
     return res.json({
       stats: {
-        totalStudents,
-        activeStudents,
-        waitingAnamnesis,
-        receivedAnamnesis,
-        waitingProtocol,
-        publishedProtocols,
+        totalStudents: totalStudents || 0,
+        activeStudents: activeStudents || 0,
+        waitingAnamnesis: waitingAnamnesis || 0,
+        receivedAnamnesis: receivedAnamnesis || 0,
+        waitingProtocol: waitingProtocol || 0,
+        publishedProtocols: publishedProtocols || 0,
         totalRevenue,
         approvedPaymentsCount,
-        pendingOrdersCount,
+        pendingOrdersCount: pendingOrdersCount || 0,
       },
       recentOrders,
       pendingActions,

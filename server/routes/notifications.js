@@ -1,26 +1,32 @@
 import express from 'express';
-import db from '../db/database.js';
+import supabase from '../db/supabaseClient.js';
 import { authenticateToken } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
 
 // Get notifications for current logged in user
-router.get('/', authenticateToken, (req, res) => {
+router.get('/', authenticateToken, async (req, res) => {
   try {
-    const notifications = db.prepare(`
-      SELECT * FROM notifications 
-      WHERE user_id = ? OR (user_id IS NULL AND ? = 'gestor')
-      ORDER BY created_at DESC 
-      LIMIT 20
-    `).all(req.user.id, req.user.role);
+    let query = supabase
+      .from('notifications')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(20);
 
-    const unreadCount = db.prepare(`
-      SELECT COUNT(*) as count FROM notifications 
-      WHERE (user_id = ? OR (user_id IS NULL AND ? = 'gestor')) AND read = 0
-    `).get(req.user.id, req.user.role).count;
+    if (req.user.role === 'gestor') {
+      query = query.or(`user_id.eq.${req.user.id},user_id.is.null`);
+    } else {
+      query = query.eq('user_id', req.user.id);
+    }
+
+    const { data: notifications, error } = await query;
+    if (error) throw error;
+
+    const list = notifications || [];
+    const unreadCount = list.filter((n) => !n.read).length;
 
     return res.json({
-      notifications,
+      notifications: list,
       unreadCount,
     });
   } catch (error) {
@@ -30,13 +36,27 @@ router.get('/', authenticateToken, (req, res) => {
 });
 
 // Mark single or all notifications as read
-router.post('/read', authenticateToken, (req, res) => {
+router.post('/read', authenticateToken, async (req, res) => {
   try {
     const { id } = req.body;
     if (id) {
-      db.prepare('UPDATE notifications SET read = 1 WHERE id = ?').run(id);
+      const { error } = await supabase
+        .from('notifications')
+        .update({ read: true })
+        .eq('id', id);
+      if (error) throw error;
+    } else if (req.user.role === 'gestor') {
+      const { error } = await supabase
+        .from('notifications')
+        .update({ read: true })
+        .or(`user_id.eq.${req.user.id},user_id.is.null`);
+      if (error) throw error;
     } else {
-      db.prepare("UPDATE notifications SET read = 1 WHERE user_id = ? OR (user_id IS NULL AND ? = 'gestor')").run(req.user.id, req.user.role);
+      const { error } = await supabase
+        .from('notifications')
+        .update({ read: true })
+        .eq('user_id', req.user.id);
+      if (error) throw error;
     }
     return res.json({ success: true });
   } catch (error) {

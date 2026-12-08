@@ -1,9 +1,8 @@
 import express from 'express';
 import { v4 as uuidv4 } from 'uuid';
-import db from '../db/database.js';
+import supabase, { getClientUrl } from '../db/supabaseClient.js';
 import { createCheckoutPreference } from '../services/mercadoPagoService.js';
 import { processApprovedPayment } from './webhooks.js';
-import supabaseSync from '../services/supabaseSyncService.js';
 
 const router = express.Router();
 
@@ -33,39 +32,76 @@ router.post('/create-order', async (req, res) => {
     const now = new Date().toISOString();
 
     // Check if student already exists
-    let student = db.prepare('SELECT * FROM students WHERE email = ?').get(cleanEmail);
+    let { data: student, error: findErr } = await supabase
+      .from('students')
+      .select('*')
+      .eq('email', cleanEmail)
+      .limit(1)
+      .maybeSingle();
+
+    if (findErr) throw findErr;
 
     if (!student) {
       const studentId = uuidv4();
       const accessToken = uuidv4().replace(/-/g, '') + uuidv4().replace(/-/g, '');
 
-      db.prepare(`
-        INSERT INTO students (id, name, email, phone, cpf, status, access_active, access_token, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, 'AGUARDANDO_PAGAMENTO', 1, ?, ?, ?)
-      `).run(studentId, name.trim(), cleanEmail, cleanPhone, cleanCpf, accessToken, now, now);
+      const { data: insertedStudent, error: insertErr } = await supabase
+        .from('students')
+        .insert({
+          id: studentId,
+          name: name.trim(),
+          email: cleanEmail,
+          phone: cleanPhone || null,
+          cpf: cleanCpf || null,
+          status: 'AGUARDANDO_PAGAMENTO',
+          access_active: true,
+          access_token: accessToken,
+          created_at: now,
+          updated_at: now,
+        })
+        .select('*')
+        .single();
 
-      student = db.prepare('SELECT * FROM students WHERE id = ?').get(studentId);
+      if (insertErr) throw insertErr;
+      student = insertedStudent;
     } else {
-      // Update phone or CPF if provided
-      db.prepare(`
-        UPDATE students
-        SET name = ?, phone = COALESCE(?, phone), cpf = COALESCE(?, cpf), updated_at = ?
-        WHERE id = ?
-      `).run(name.trim(), cleanPhone || null, cleanCpf || null, now, student.id);
-      student = db.prepare('SELECT * FROM students WHERE id = ?').get(student.id);
+      const { data: updatedStudent, error: updateErr } = await supabase
+        .from('students')
+        .update({
+          name: name.trim(),
+          phone: cleanPhone || student.phone || null,
+          cpf: cleanCpf || student.cpf || null,
+          updated_at: now,
+        })
+        .eq('id', student.id)
+        .select('*')
+        .single();
+
+      if (updateErr) throw updateErr;
+      student = updatedStudent;
     }
 
     // Create Order
     const orderId = uuidv4();
-    db.prepare(`
-      INSERT INTO orders (id, student_id, plan_id, plan_name, amount, status, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)
-    `).run(orderId, student.id, plan.id, plan.name, plan.amount, now, now);
+    const { data: order, error: orderErr } = await supabase
+      .from('orders')
+      .insert({
+        id: orderId,
+        student_id: student.id,
+        plan_id: plan.id,
+        plan_name: plan.name,
+        amount: plan.amount,
+        status: 'pending',
+        created_at: now,
+        updated_at: now,
+      })
+      .select('*')
+      .single();
 
-    const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
+    if (orderErr) throw orderErr;
 
     // Call Mercado Pago preference builder
-    const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
+    const clientUrl = getClientUrl(req);
     const preference = await createCheckoutPreference({
       order,
       student,
@@ -75,13 +111,12 @@ router.post('/create-order', async (req, res) => {
     });
 
     if (preference.preferenceId) {
-      db.prepare('UPDATE orders SET mp_preference_id = ? WHERE id = ?').run(preference.preferenceId, order.id);
+      await supabase
+        .from('orders')
+        .update({ mp_preference_id: preference.preferenceId, updated_at: new Date().toISOString() })
+        .eq('id', order.id);
       order.mp_preference_id = preference.preferenceId;
     }
-
-    // Sync with Supabase cloud
-    supabaseSync.upsertStudent(student);
-    supabaseSync.upsertOrder(order);
 
     return res.json({
       orderId: order.id,
@@ -95,31 +130,46 @@ router.post('/create-order', async (req, res) => {
     });
   } catch (error) {
     console.error('[CREATE ORDER ERROR]', error);
-    return res.status(500).json({ error: 'Erro ao criar pedido e preferência de pagamento' });
+    return res.status(500).json({ error: error.message || 'Erro ao criar pedido e preferência de pagamento' });
   }
 });
 
 // Get Order Details
-router.get('/order/:orderId', (req, res) => {
+router.get('/order/:orderId', async (req, res) => {
   try {
     const { orderId } = req.params;
-    const order = db.prepare(`
-      SELECT o.*, s.name as student_name, s.email as student_email, s.phone as student_phone, 
-             s.access_token, s.status as student_status
-      FROM orders o
-      JOIN students s ON o.student_id = s.id
-      WHERE o.id = ?
-    `).get(orderId);
+    const { data: order, error } = await supabase
+      .from('orders')
+      .select('*, students(name, email, phone, access_token, status)')
+      .eq('id', orderId)
+      .maybeSingle();
 
+    if (error) throw error;
     if (!order) {
       return res.status(404).json({ error: 'Pedido não encontrado' });
     }
 
-    const payment = db.prepare('SELECT * FROM payments WHERE order_id = ? ORDER BY created_at DESC LIMIT 1').get(orderId);
+    const { data: payment } = await supabase
+      .from('payments')
+      .select('*')
+      .eq('order_id', orderId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    const studentInfo = order.students || {};
+    const { students: _omit, ...orderFields } = order;
 
     return res.json({
-      order,
-      payment,
+      order: {
+        ...orderFields,
+        student_name: studentInfo.name || null,
+        student_email: studentInfo.email || null,
+        student_phone: studentInfo.phone || null,
+        access_token: studentInfo.access_token || null,
+        student_status: studentInfo.status || null,
+      },
+      payment: payment || null,
     });
   } catch (error) {
     console.error('[GET ORDER ERROR]', error);
@@ -127,8 +177,8 @@ router.get('/order/:orderId', (req, res) => {
   }
 });
 
-// Simulator endpoint for testing approved payments in local dev
-router.post('/simulate-payment', (req, res) => {
+// Simulator endpoint for testing approved payments
+router.post('/simulate-payment', async (req, res) => {
   try {
     const { orderId, paymentMethod = 'pix' } = req.body;
 
@@ -136,24 +186,36 @@ router.post('/simulate-payment', (req, res) => {
       return res.status(400).json({ error: 'orderId é obrigatório' });
     }
 
-    const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
+    const { data: order, error: orderErr } = await supabase
+      .from('orders')
+      .select('*')
+      .eq('id', orderId)
+      .maybeSingle();
+
+    if (orderErr) throw orderErr;
     if (!order) {
       return res.status(404).json({ error: 'Pedido não encontrado' });
     }
 
-    const student = db.prepare('SELECT * FROM students WHERE id = ?').get(order.student_id);
+    const { data: student, error: studentErr } = await supabase
+      .from('students')
+      .select('*')
+      .eq('id', order.student_id)
+      .maybeSingle();
+
+    if (studentErr) throw studentErr;
     if (!student) {
       return res.status(404).json({ error: 'Aluno não encontrado' });
     }
 
     const simPaymentId = `sim_pay_${Date.now()}`;
-    const result = processApprovedPayment({
+    const result = await processApprovedPayment({
       orderId: order.id,
       studentId: student.id,
       mpPaymentId: simPaymentId,
       paymentMethod,
       amount: order.amount,
-      rawData: JSON.stringify({ mode: 'simulation_dev', timestamp: new Date().toISOString() }),
+      rawData: { mode: 'simulation_dev', timestamp: new Date().toISOString() },
     });
 
     return res.json({

@@ -1,41 +1,71 @@
 import express from 'express';
 import { v4 as uuidv4 } from 'uuid';
-import bcrypt from 'bcryptjs';
-import db from '../db/database.js';
+import supabase, { formatStudentRow, getClientUrl } from '../db/supabaseClient.js';
 import { authenticateToken, requireGestor } from '../middleware/authMiddleware.js';
-import supabaseSync from '../services/supabaseSyncService.js';
-import supabase from '../db/supabaseClient.js';
+import { ensureSupabaseAuthUser } from '../services/supabaseAuthHelper.js';
 
 const router = express.Router();
 
 // List all students with search and status filters
-router.get('/', authenticateToken, requireGestor, (req, res) => {
+router.get('/', authenticateToken, requireGestor, async (req, res) => {
   try {
     const { search, status } = req.query;
-    let query = `
-      SELECT s.*, 
-             (SELECT COUNT(*) FROM anamneses a WHERE a.student_id = s.id AND a.status = 'enviada') as has_anamnesis,
-             (SELECT COUNT(*) FROM protocols p WHERE p.student_id = s.id AND p.status = 'published') as has_published_protocol,
-             (SELECT p.amount FROM orders p WHERE p.student_id = s.id AND p.status = 'paid' ORDER BY p.created_at DESC LIMIT 1) as last_paid_amount
-      FROM students s
-      WHERE 1=1
-    `;
-    const params = [];
-
-    if (search && search.trim() !== '') {
-      query += ` AND (s.name LIKE ? OR s.email LIKE ? OR s.phone LIKE ? OR s.cpf LIKE ?)`;
-      const term = `%${search.trim()}%`;
-      params.push(term, term, term, term);
-    }
+    let query = supabase
+      .from('students')
+      .select('*')
+      .order('created_at', { ascending: false });
 
     if (status && status !== 'todos') {
-      query += ` AND s.status = ?`;
-      params.push(status);
+      query = query.eq('status', status);
     }
 
-    query += ` ORDER BY s.created_at DESC`;
+    if (search && String(search).trim() !== '') {
+      const term = String(search).trim();
+      query = query.or(`name.ilike.%${term}%,email.ilike.%${term}%,phone.ilike.%${term}%,cpf.ilike.%${term}%`);
+    }
 
-    const students = db.prepare(query).all(...params);
+    const { data: studentsRaw, error } = await query;
+    if (error) throw error;
+
+    const list = studentsRaw || [];
+    const ids = list.map((s) => s.id);
+
+    const anamnesisCountMap = new Map();
+    const protocolCountMap = new Map();
+    const lastPaidMap = new Map();
+
+    if (ids.length > 0) {
+      const [{ data: anamRows }, { data: protoRows }, { data: orderRows }] = await Promise.all([
+        supabase.from('anamneses').select('student_id').in('student_id', ids).eq('status', 'enviada'),
+        supabase.from('protocols').select('student_id').in('student_id', ids).eq('status', 'published'),
+        supabase
+          .from('orders')
+          .select('student_id, amount, created_at')
+          .in('student_id', ids)
+          .eq('status', 'paid')
+          .order('created_at', { ascending: false }),
+      ]);
+
+      for (const r of anamRows || []) {
+        anamnesisCountMap.set(r.student_id, (anamnesisCountMap.get(r.student_id) || 0) + 1);
+      }
+      for (const r of protoRows || []) {
+        protocolCountMap.set(r.student_id, (protocolCountMap.get(r.student_id) || 0) + 1);
+      }
+      for (const r of orderRows || []) {
+        if (!lastPaidMap.has(r.student_id)) {
+          lastPaidMap.set(r.student_id, r.amount);
+        }
+      }
+    }
+
+    const students = list.map((s) => ({
+      ...formatStudentRow(s),
+      has_anamnesis: anamnesisCountMap.get(s.id) || 0,
+      has_published_protocol: protocolCountMap.get(s.id) || 0,
+      last_paid_amount: lastPaidMap.get(s.id) ?? null,
+    }));
+
     return res.json({ students });
   } catch (error) {
     console.error('[GET STUDENTS ERROR]', error);
@@ -44,13 +74,20 @@ router.get('/', authenticateToken, requireGestor, (req, res) => {
 });
 
 // Get logged-in student profile
-router.get('/me', authenticateToken, (req, res) => {
+router.get('/me', authenticateToken, async (req, res) => {
   try {
-    const student = db.prepare('SELECT * FROM students WHERE user_id = ? OR email = ?').get(req.user.id, req.user.email);
+    const { data: student, error } = await supabase
+      .from('students')
+      .select('*')
+      .or(`user_id.eq.${req.user.id},email.eq.${req.user.email}`)
+      .limit(1)
+      .maybeSingle();
+
+    if (error) throw error;
     if (!student) {
       return res.status(404).json({ error: 'Aluno não encontrado' });
     }
-    return res.json({ student });
+    return res.json({ student: formatStudentRow(student) });
   } catch (error) {
     console.error('[GET STUDENT ME ERROR]', error);
     return res.status(500).json({ error: 'Erro ao buscar dados do aluno' });
@@ -58,27 +95,46 @@ router.get('/me', authenticateToken, (req, res) => {
 });
 
 // Get single student detailed record
-router.get('/:id', authenticateToken, requireGestor, (req, res) => {
+router.get('/:id', authenticateToken, requireGestor, async (req, res) => {
   try {
     const { id } = req.params;
-    const student = db.prepare('SELECT * FROM students WHERE id = ?').get(id);
+    const { data: student, error: studentErr } = await supabase
+      .from('students')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
 
+    if (studentErr) throw studentErr;
     if (!student) {
       return res.status(404).json({ error: 'Aluno não encontrado' });
     }
 
-    const orders = db.prepare('SELECT * FROM orders WHERE student_id = ? ORDER BY created_at DESC').all(id);
-    const payments = db.prepare('SELECT * FROM payments WHERE student_id = ? ORDER BY created_at DESC').all(id);
-    const anamnesis = db.prepare('SELECT * FROM anamneses WHERE student_id = ?').get(id);
-    const protocols = db.prepare('SELECT * FROM protocols WHERE student_id = ? ORDER BY created_at DESC').all(id);
-    const profile = student.user_id ? db.prepare('SELECT id, name, email, role, phone, created_at, (password_hash IS NOT NULL) as has_password FROM profiles WHERE id = ?').get(student.user_id) : null;
+    const [
+      { data: orders },
+      { data: payments },
+      { data: anamnesis },
+      { data: protocols },
+      profileRes,
+    ] = await Promise.all([
+      supabase.from('orders').select('*').eq('student_id', id).order('created_at', { ascending: false }),
+      supabase.from('payments').select('*').eq('student_id', id).order('created_at', { ascending: false }),
+      supabase.from('anamneses').select('*').eq('student_id', id).maybeSingle(),
+      supabase.from('protocols').select('*').eq('student_id', id).order('created_at', { ascending: false }),
+      student.user_id
+        ? supabase.from('profiles').select('id, name, email, role, phone, created_at').eq('id', student.user_id).maybeSingle()
+        : Promise.resolve({ data: null }),
+    ]);
+
+    const profile = profileRes.data
+      ? { ...profileRes.data, has_password: true }
+      : null;
 
     return res.json({
-      student,
-      orders,
-      payments,
-      anamnesis,
-      protocols,
+      student: formatStudentRow(student),
+      orders: orders || [],
+      payments: payments || [],
+      anamnesis: anamnesis || null,
+      protocols: protocols || [],
       profile,
     });
   } catch (error) {
@@ -88,28 +144,28 @@ router.get('/:id', authenticateToken, requireGestor, (req, res) => {
 });
 
 // Update student basic details
-router.put('/:id', authenticateToken, requireGestor, (req, res) => {
+router.put('/:id', authenticateToken, requireGestor, async (req, res) => {
   try {
     const { id } = req.params;
     const { name, email, phone, cpf, mfittLink } = req.body;
     const now = new Date().toISOString();
 
-    db.prepare(`
-      UPDATE students
-      SET name = COALESCE(?, name),
-          email = COALESCE(?, email),
-          phone = COALESCE(?, phone),
-          cpf = COALESCE(?, cpf),
-          mfitt_link = COALESCE(?, mfitt_link),
-          updated_at = ?
-      WHERE id = ?
-    `).run(name, email, phone, cpf, mfittLink, now, id);
+    const updateFields = { updated_at: now };
+    if (name !== undefined) updateFields.name = name;
+    if (email !== undefined) updateFields.email = email;
+    if (phone !== undefined) updateFields.phone = phone;
+    if (cpf !== undefined) updateFields.cpf = cpf;
+    if (mfittLink !== undefined) updateFields.mfitt_link = mfittLink;
 
-    const updated = db.prepare('SELECT * FROM students WHERE id = ?').get(id);
-    if (updated) {
-      supabaseSync.upsertStudent(updated);
-    }
-    return res.json({ success: true, student: updated });
+    const { data: updated, error } = await supabase
+      .from('students')
+      .update(updateFields)
+      .eq('id', id)
+      .select('*')
+      .maybeSingle();
+
+    if (error) throw error;
+    return res.json({ success: true, student: formatStudentRow(updated) });
   } catch (error) {
     console.error('[UPDATE STUDENT ERROR]', error);
     return res.status(500).json({ error: 'Erro ao atualizar dados do aluno' });
@@ -117,24 +173,28 @@ router.put('/:id', authenticateToken, requireGestor, (req, res) => {
 });
 
 // Update student status manually
-router.post('/:id/status', authenticateToken, requireGestor, (req, res) => {
+router.post('/:id/status', authenticateToken, requireGestor, async (req, res) => {
   try {
     const { id } = req.params;
     const { status } = req.body;
     const now = new Date().toISOString();
 
-    db.prepare('UPDATE students SET status = ?, updated_at = ? WHERE id = ?').run(status, now, id);
+    const { error } = await supabase
+      .from('students')
+      .update({ status, updated_at: now })
+      .eq('id', id);
 
-    // Audit log
-    db.prepare(`
-      INSERT INTO audit_logs (id, user_id, action, target_type, target_id, details, created_at)
-      VALUES (?, ?, 'STATUS_CHANGED', 'student', ?, ?, ?)
-    `).run(uuidv4(), req.user.id, id, JSON.stringify({ new_status: status }), now);
+    if (error) throw error;
 
-    const updatedStudent = db.prepare('SELECT * FROM students WHERE id = ?').get(id);
-    if (updatedStudent) {
-      supabaseSync.upsertStudent(updatedStudent);
-    }
+    await supabase.from('audit_logs').insert({
+      id: uuidv4(),
+      user_id: req.user.id,
+      action: 'STATUS_CHANGED',
+      target_type: 'student',
+      target_id: String(id),
+      details: { new_status: status },
+      created_at: now,
+    });
 
     return res.json({ success: true, message: `Status alterado para ${status}` });
   } catch (error) {
@@ -144,24 +204,35 @@ router.post('/:id/status', authenticateToken, requireGestor, (req, res) => {
 });
 
 // Toggle student access (suspend / reactivate)
-router.post('/:id/toggle-access', authenticateToken, requireGestor, (req, res) => {
+router.post('/:id/toggle-access', authenticateToken, requireGestor, async (req, res) => {
   try {
     const { id } = req.params;
-    const student = db.prepare('SELECT * FROM students WHERE id = ?').get(id);
+    const { data: student, error } = await supabase
+      .from('students')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
 
+    if (error) throw error;
     if (!student) {
       return res.status(404).json({ error: 'Aluno não encontrado' });
     }
 
-    const newActiveState = student.access_active === 1 ? 0 : 1;
+    const currentlyActive = student.access_active === true || student.access_active === 1;
+    const newActiveState = !currentlyActive;
     const now = new Date().toISOString();
 
-    db.prepare('UPDATE students SET access_active = ?, updated_at = ? WHERE id = ?').run(newActiveState, now, id);
+    const { error: updateErr } = await supabase
+      .from('students')
+      .update({ access_active: newActiveState, updated_at: now })
+      .eq('id', id);
+
+    if (updateErr) throw updateErr;
 
     return res.json({
       success: true,
-      accessActive: newActiveState === 1,
-      message: newActiveState === 1 ? 'Acesso do aluno reativado com sucesso' : 'Acesso do aluno suspenso temporariamente',
+      accessActive: newActiveState,
+      message: newActiveState ? 'Acesso do aluno reativado com sucesso' : 'Acesso do aluno suspenso temporariamente',
     });
   } catch (error) {
     console.error('[TOGGLE STUDENT ACCESS ERROR]', error);
@@ -172,7 +243,7 @@ router.post('/:id/toggle-access', authenticateToken, requireGestor, (req, res) =
 // Manual Student & Access Creation by Gestor
 router.post('/manual-create', authenticateToken, requireGestor, async (req, res) => {
   try {
-    const { name, email, phone, cpf, planId = 'mensal', status = 'AGUARDANDO_ANAMNESE', password, mfittLink } = req.body;
+    const { name, email, phone, cpf, status = 'AGUARDANDO_ANAMNESE', password, mfittLink } = req.body;
 
     if (!name || !email) {
       return res.status(400).json({ error: 'Nome e e-mail são obrigatórios' });
@@ -183,86 +254,90 @@ router.post('/manual-create', authenticateToken, requireGestor, async (req, res)
     const cleanCpf = (cpf || '').trim();
     const now = new Date().toISOString();
 
-    let student = db.prepare('SELECT * FROM students WHERE email = ?').get(cleanEmail);
+    let { data: student } = await supabase
+      .from('students')
+      .select('*')
+      .eq('email', cleanEmail)
+      .limit(1)
+      .maybeSingle();
+
     const studentId = student ? student.id : uuidv4();
     const accessToken = student?.access_token || (uuidv4().replace(/-/g, '') + uuidv4().replace(/-/g, ''));
-
     let userId = student?.user_id || null;
 
-    // If password provided, create / update auth profile
     if (password && password.trim().length >= 6) {
-      const salt = bcrypt.genSaltSync(10);
-      const hash = bcrypt.hashSync(password, salt);
-
-      // Check in Supabase Auth
-      let supabaseUserId = null;
-      if (supabase) {
-        try {
-          const { data: userList } = await supabase.auth.admin.listUsers();
-          const existingSbUser = userList?.users?.find(u => u.email === cleanEmail);
-
-          if (existingSbUser) {
-            await supabase.auth.admin.updateUserById(existingSbUser.id, { password, user_metadata: { name, role: 'aluno' } });
-            supabaseUserId = existingSbUser.id;
-          } else {
-            const { data: newUser } = await supabase.auth.admin.createUser({
-              email: cleanEmail,
-              password,
-              email_confirm: true,
-              user_metadata: { name, role: 'aluno', phone: cleanPhone }
-            });
-            supabaseUserId = newUser?.user?.id;
-          }
-        } catch (sbErr) {
-          console.error('[SUPABASE AUTH MANUAL CREATE]', sbErr.message);
-        }
-      }
-
-      userId = supabaseUserId || userId || uuidv4();
-
-      const existingProfile = db.prepare('SELECT id FROM profiles WHERE email = ?').get(cleanEmail);
-      if (existingProfile) {
-        db.prepare("UPDATE profiles SET name = ?, password_hash = ?, phone = ?, cpf = ?, updated_at = ? WHERE id = ?")
-          .run(name.trim(), hash, cleanPhone || null, cleanCpf || null, now, existingProfile.id);
-        userId = existingProfile.id;
-      } else {
-        db.prepare("INSERT INTO profiles (id, name, email, password_hash, role, phone, cpf, created_at, updated_at) VALUES (?, ?, ?, ?, 'aluno', ?, ?, ?, ?)")
-          .run(userId, name.trim(), cleanEmail, hash, cleanPhone || null, cleanCpf || null, now, now);
-      }
+      const profile = await ensureSupabaseAuthUser({
+        email: cleanEmail,
+        password: password.trim(),
+        name: name.trim(),
+        role: 'aluno',
+        phone: cleanPhone || null,
+        cpf: cleanCpf || null,
+      });
+      userId = profile.id;
     }
 
     if (student) {
-      db.prepare(`
-        UPDATE students
-        SET name = ?, phone = COALESCE(?, phone), cpf = COALESCE(?, cpf), status = ?,
-            mfitt_link = COALESCE(?, mfitt_link), user_id = COALESCE(?, user_id), updated_at = ?
-        WHERE id = ?
-      `).run(name.trim(), cleanPhone || null, cleanCpf || null, status, mfittLink || null, userId, now, student.id);
-      student = db.prepare('SELECT * FROM students WHERE id = ?').get(student.id);
+      const { data: updated, error: updateErr } = await supabase
+        .from('students')
+        .update({
+          name: name.trim(),
+          phone: cleanPhone || student.phone || null,
+          cpf: cleanCpf || student.cpf || null,
+          status,
+          mfitt_link: mfittLink !== undefined ? mfittLink || null : student.mfitt_link,
+          user_id: userId || student.user_id,
+          updated_at: now,
+        })
+        .eq('id', student.id)
+        .select('*')
+        .single();
+      if (updateErr) throw updateErr;
+      student = updated;
     } else {
-      db.prepare(`
-        INSERT INTO students (id, user_id, name, email, phone, cpf, status, access_active, access_token, mfitt_link, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
-      `).run(studentId, userId, name.trim(), cleanEmail, cleanPhone || null, cleanCpf || null, status, accessToken, mfittLink || null, now, now);
-      student = db.prepare('SELECT * FROM students WHERE id = ?').get(studentId);
+      const { data: inserted, error: insertErr } = await supabase
+        .from('students')
+        .insert({
+          id: studentId,
+          user_id: userId,
+          name: name.trim(),
+          email: cleanEmail,
+          phone: cleanPhone || null,
+          cpf: cleanCpf || null,
+          status,
+          access_active: true,
+          access_token: accessToken,
+          mfitt_link: mfittLink || null,
+          created_at: now,
+          updated_at: now,
+        })
+        .select('*')
+        .single();
+      if (insertErr) throw insertErr;
+      student = inserted;
     }
 
-    // Ensure anamnesis record exists
-    const existingAnamnesis = db.prepare('SELECT id FROM anamneses WHERE student_id = ?').get(student.id);
+    const { data: existingAnamnesis } = await supabase
+      .from('anamneses')
+      .select('id')
+      .eq('student_id', student.id)
+      .maybeSingle();
+
     if (!existingAnamnesis) {
-      db.prepare(`
-        INSERT INTO anamneses (id, student_id, status, current_step, created_at, updated_at)
-        VALUES (?, ?, 'aguardando', 1, ?, ?)
-      `).run(uuidv4(), student.id, now, now);
+      await supabase.from('anamneses').insert({
+        id: uuidv4(),
+        student_id: student.id,
+        status: 'aguardando',
+        current_step: 1,
+        created_at: now,
+        updated_at: now,
+      });
     }
-
-    // Sync to Supabase
-    supabaseSync.upsertStudent(student);
 
     return res.json({
       success: true,
       message: 'Aluno cadastrado e acesso configurado com sucesso!',
-      student,
+      student: formatStudentRow(student),
     });
   } catch (error) {
     console.error('[MANUAL CREATE STUDENT ERROR]', error);
@@ -280,61 +355,40 @@ router.post('/:id/set-password', authenticateToken, requireGestor, async (req, r
       return res.status(400).json({ error: 'A senha deve conter no mínimo 6 dígitos' });
     }
 
-    let student = db.prepare('SELECT * FROM students WHERE id = ?').get(id);
+    const { data: student, error } = await supabase
+      .from('students')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (error) throw error;
     if (!student) {
       return res.status(404).json({ error: 'Aluno não encontrado' });
     }
 
-    const salt = bcrypt.genSaltSync(10);
-    const hash = bcrypt.hashSync(password, salt);
+    const profile = await ensureSupabaseAuthUser({
+      email: student.email,
+      password: password.trim(),
+      name: student.name,
+      role: 'aluno',
+      phone: student.phone,
+      cpf: student.cpf,
+    });
+
     const now = new Date().toISOString();
+    const { data: updatedStudent, error: updateErr } = await supabase
+      .from('students')
+      .update({ user_id: profile.id, updated_at: now })
+      .eq('id', student.id)
+      .select('*')
+      .single();
 
-    let supabaseUserId = null;
-    if (supabase) {
-      try {
-        const { data: userList } = await supabase.auth.admin.listUsers();
-        const existingSbUser = userList?.users?.find(u => u.email === student.email);
-
-        if (existingSbUser) {
-          await supabase.auth.admin.updateUserById(existingSbUser.id, { password });
-          supabaseUserId = existingSbUser.id;
-        } else {
-          const { data: newUser } = await supabase.auth.admin.createUser({
-            email: student.email,
-            password,
-            email_confirm: true,
-            user_metadata: { name: student.name, role: 'aluno' }
-          });
-          supabaseUserId = newUser?.user?.id;
-        }
-      } catch (sbErr) {
-        console.error('[SUPABASE SET PASSWORD ERROR]', sbErr.message);
-      }
-    }
-
-    let profile = db.prepare('SELECT * FROM profiles WHERE email = ?').get(student.email);
-    let userId = student.user_id || supabaseUserId;
-
-    if (profile) {
-      db.prepare('UPDATE profiles SET password_hash = ?, updated_at = ? WHERE id = ?').run(hash, now, profile.id);
-      userId = profile.id;
-    } else {
-      userId = userId || uuidv4();
-      db.prepare(`
-        INSERT INTO profiles (id, name, email, password_hash, role, phone, cpf, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 'aluno', ?, ?, ?, ?)
-      `).run(userId, student.name, student.email, hash, student.phone, student.cpf, now, now);
-    }
-
-    db.prepare('UPDATE students SET user_id = ?, updated_at = ? WHERE id = ?').run(userId, now, student.id);
-    student = db.prepare('SELECT * FROM students WHERE id = ?').get(student.id);
-
-    supabaseSync.upsertStudent(student);
+    if (updateErr) throw updateErr;
 
     return res.json({
       success: true,
-      message: `Senha do aluno ${student.name} definida com sucesso!`,
-      student,
+      message: `Senha do aluno ${updatedStudent.name} definida com sucesso!`,
+      student: formatStudentRow(updatedStudent),
     });
   } catch (error) {
     console.error('[SET STUDENT PASSWORD ERROR]', error);
@@ -343,22 +397,33 @@ router.post('/:id/set-password', authenticateToken, requireGestor, async (req, r
 });
 
 // Generate / Get Secure Invite Link for Student
-router.get('/:id/invite-link', authenticateToken, requireGestor, (req, res) => {
+router.get('/:id/invite-link', authenticateToken, requireGestor, async (req, res) => {
   try {
     const { id } = req.params;
-    let student = db.prepare('SELECT * FROM students WHERE id = ?').get(id);
+    let { data: student, error } = await supabase
+      .from('students')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
 
+    if (error) throw error;
     if (!student) {
       return res.status(404).json({ error: 'Aluno não encontrado' });
     }
 
     if (!student.access_token) {
       const newToken = uuidv4().replace(/-/g, '') + uuidv4().replace(/-/g, '');
-      db.prepare('UPDATE students SET access_token = ?, updated_at = ? WHERE id = ?').run(newToken, new Date().toISOString(), id);
-      student = db.prepare('SELECT * FROM students WHERE id = ?').get(id);
+      const { data: updated, error: updateErr } = await supabase
+        .from('students')
+        .update({ access_token: newToken, updated_at: new Date().toISOString() })
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (updateErr) throw updateErr;
+      student = updated;
     }
 
-    const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
+    const clientUrl = getClientUrl(req);
     const anamnesisLink = `${clientUrl}/anamnese/${student.access_token}`;
     const setupPasswordLink = `${clientUrl}/primeiro-acesso?token=${student.access_token}`;
 

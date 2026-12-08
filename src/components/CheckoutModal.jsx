@@ -44,7 +44,17 @@ const CheckoutModal = ({ isOpen, onClose, selectedPlan }) => {
         }),
       });
 
-      const data = await response.json();
+      const rawText = await response.text();
+      let data = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        throw new Error(
+          response.ok
+            ? 'Resposta inválida do servidor de pagamentos.'
+            : `Erro no servidor (${response.status}). Verifique se a API e as variáveis do Supabase estão configuradas na Vercel.`
+        );
+      }
 
       if (!response.ok) {
         throw new Error(data.error || 'Erro ao processar pedido');
