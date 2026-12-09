@@ -5,6 +5,7 @@ import {
   Calendar, ShieldCheck, LogOut, User, ChevronRight, Sparkles, MessageCircle 
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { WHATSAPP_URL } from '../constants';
 
 const StudentPortal = () => {
   const { user, student, logout } = useAuth();
@@ -339,9 +340,9 @@ const StudentPortal = () => {
               {/* Personal Rodrigo Freitas Support */}
               <div className="bg-white rounded-3xl p-6 shadow-xl border border-gray-100 text-center">
                 <img
-                  src="/hero.png"
+                  src="/RODRIGOFREITAS.jpeg"
                   alt="Rodrigo Freitas"
-                  className="w-16 h-16 rounded-full mx-auto object-cover mb-3 border-2 border-cta shadow-md"
+                  className="w-16 h-16 rounded-full mx-auto object-cover object-top mb-3 border-2 border-cta shadow-md"
                 />
                 <h4 className="font-heading font-bold text-dark text-sm">
                   Rodrigo Freitas
@@ -355,7 +356,7 @@ const StudentPortal = () => {
                 </p>
 
                 <a
-                  href="https://wa.me/5511999999999?text=Ol%C3%A1%20Rodrigo!%20Sou%20aluno%20da%20consultoria%20Alivia%20Dor."
+                  href={`${WHATSAPP_URL}?text=Ol%C3%A1%20Rodrigo!%20Sou%20aluno%20da%20consultoria%20Alivia%20Dor.`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-full inline-flex items-center justify-center gap-2 bg-[#25D366] hover:bg-[#20bd5a] text-white font-bold py-2.5 px-4 rounded-xl text-xs transition-colors"

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Menu, X, User } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { WHATSAPP_URL, INSTAGRAM_URL } from '../constants';
 
 const Header = () => {
   const [isOpen, setIsOpen] = useState(false);
@@ -25,8 +26,8 @@ const Header = () => {
   ];
 
   const portalUrl = user?.role === 'gestor' ? '/admin' : '/aluno';
-  const whatsappUrl = 'https://wa.me/5571983532229';
-  const instagramUrl = 'https://www.instagram.com/_rodrigofreitas1?bqrl=MTVrdWE5aHB4eHRwZw==';
+  const whatsappUrl = WHATSAPP_URL;
+  const instagramUrl = INSTAGRAM_URL;
 
   const whatsappIcon = (
     <svg viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4" aria-hidden="true">

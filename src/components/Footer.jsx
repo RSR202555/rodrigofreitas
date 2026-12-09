@@ -1,4 +1,5 @@
 import React from 'react';
+import { INSTAGRAM_URL, WHATSAPP_URL } from '../constants';
 
 const Footer = () => {
   return (
@@ -11,11 +12,21 @@ const Footer = () => {
         </div>
         
         <div className="flex space-x-12 mb-16">
-          <a href="#" className="text-secondary hover:text-primary font-bold tracking-widest uppercase text-sm transition-colors relative group">
+          <a
+            href={INSTAGRAM_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-secondary hover:text-primary font-bold tracking-widest uppercase text-sm transition-colors relative group"
+          >
             Instagram
             <span className="absolute -bottom-2 left-0 w-0 h-px bg-primary transition-all duration-500 group-hover:w-full"></span>
           </a>
-          <a href="#" className="text-secondary hover:text-primary font-bold tracking-widest uppercase text-sm transition-colors relative group">
+          <a
+            href={WHATSAPP_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-secondary hover:text-primary font-bold tracking-widest uppercase text-sm transition-colors relative group"
+          >
             WhatsApp
             <span className="absolute -bottom-2 left-0 w-0 h-px bg-primary transition-all duration-500 group-hover:w-full"></span>
           </a>
