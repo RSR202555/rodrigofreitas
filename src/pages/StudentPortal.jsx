@@ -5,7 +5,7 @@ import {
   Calendar, ShieldCheck, LogOut, User, ChevronRight, Sparkles, MessageCircle 
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { WHATSAPP_URL } from '../constants';
+import { CREF_NUMBER, WHATSAPP_URL } from '../constants';
 
 const StudentPortal = () => {
   const { user, student, logout } = useAuth();
@@ -348,7 +348,7 @@ const StudentPortal = () => {
                   Rodrigo Freitas
                 </h4>
                 <p className="text-[11px] text-secondary mb-4">
-                  Seu Personal Trainer • Especialista em Movimento e Alívio de Dores
+                  Seu Personal Trainer • {CREF_NUMBER} • Especialista em Movimento e Alívio de Dores
                 </p>
 
                 <p className="text-xs text-secondary mb-4">

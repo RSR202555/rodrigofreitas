@@ -1,5 +1,5 @@
 import React from 'react';
-import { INSTAGRAM_URL, WHATSAPP_URL } from '../constants';
+import { CREF_NUMBER, INSTAGRAM_URL, WHATSAPP_URL } from '../constants';
 
 const Footer = () => {
   return (
@@ -35,7 +35,7 @@ const Footer = () => {
         <div className="w-full h-px bg-gradient-to-r from-transparent via-gray-300 to-transparent mb-10"></div>
 
         <p className="text-secondary text-sm text-center font-normal tracking-wide">
-          © 2026 Alivia Dor. Todos os direitos reservados.
+          © 2026 Alivia Dor • Rodrigo Freitas • {CREF_NUMBER}. Todos os direitos reservados.
         </p>
       </div>
     </footer>

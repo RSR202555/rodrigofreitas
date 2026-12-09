@@ -1,5 +1,6 @@
 import React from 'react';
 import { ShieldCheck, Users, Clock, Award } from 'lucide-react';
+import { CREF_NUMBER } from '../constants';
 
 const About = () => {
   return (
@@ -30,9 +31,14 @@ const About = () => {
               O Profissional
             </span>
             
-            <h2 className="text-5xl md:text-6xl lg:text-[4.5rem] font-heading font-black text-dark mb-10 tracking-tight leading-[1]">
+            <h2 className="text-5xl md:text-6xl lg:text-[4.5rem] font-heading font-black text-dark mb-5 tracking-tight leading-[1]">
               Rodrigo Freitas
             </h2>
+
+            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-primary/10 text-primary font-bold text-xs tracking-wider uppercase mb-8 border border-primary/15">
+              <ShieldCheck size={15} className="text-cta" />
+              <span>{CREF_NUMBER}</span>
+            </div>
             
             <div className="space-y-8 text-xl text-secondary font-sans leading-relaxed mb-14 font-normal">
               <p className="text-2xl text-primary font-bold leading-snug">

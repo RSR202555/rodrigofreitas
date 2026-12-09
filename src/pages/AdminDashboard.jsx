@@ -7,6 +7,7 @@ import {
   UserPlus, KeyRound, MessageCircle
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { CREF_NUMBER } from '../constants';
 
 const AdminDashboard = () => {
   const { user, logout } = useAuth();
@@ -463,7 +464,7 @@ const AdminDashboard = () => {
 
             <div className="text-right hidden sm:block">
               <span className="block text-xs font-bold text-dark">{user?.name}</span>
-              <span className="text-[11px] text-secondary">Personal Trainer</span>
+              <span className="text-[11px] text-secondary">Personal Trainer • {CREF_NUMBER}</span>
             </div>
 
             <button
