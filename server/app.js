@@ -12,6 +12,7 @@ import protocolRoutes from './routes/protocols.js';
 import paymentRoutes from './routes/payments.js';
 import dashboardRoutes from './routes/dashboard.js';
 import notificationRoutes from './routes/notifications.js';
+import cronRoutes from './routes/cron.js';
 
 dotenv.config();
 
@@ -92,6 +93,7 @@ app.use('/api/protocols', protocolRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/cron', cronRoutes);
 
 // Always return JSON 404 for unknown /api routes
 app.use('/api', (req, res) => {
