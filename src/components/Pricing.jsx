@@ -54,7 +54,7 @@ const Pricing = () => {
   ];
 
   return (
-    <section id="planos" className="py-32 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
+    <section id="planos" className="py-32 px-4 sm:px-6 lg:px-8 relative overflow-hidden scroll-mt-4">
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-[1000px] h-[800px] bg-white/40 rounded-full blur-[150px] pointer-events-none -z-10"></div>
 
       <div className="max-w-7xl mx-auto relative z-10">
