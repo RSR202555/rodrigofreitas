@@ -28,10 +28,10 @@ const MidCTA = () => {
           </span>
           <h2 className="text-4xl md:text-5xl lg:text-6xl font-heading font-black text-white mb-6 tracking-tight leading-[1.1]">
             O primeiro passo começa <br className="hidden lg:block"/>
-            <span className="text-gradient-cta">com uma conversa.</span>
+            <span className="text-gradient-cta">com a sua iniciativa.</span>
           </h2>
           <p className="text-lg md:text-xl text-gray-300 font-sans font-normal max-w-xl">
-            Vamos entender a sua rotina, o que limita os seus movimentos hoje e traçar o melhor plano de ação para você. O primeiro passo começa clicando nesse botão abaixo.
+            Vamos entender a sua rotina, o que limita os seus movimentos hoje e traçar o melhor plano de ação para você. Clique no botão abaixo para iniciar.
           </p>
         </div>
         
